@@ -247,7 +247,9 @@ public final class DrainWatcher extends BroadcastReceiver {
         s.put("badApps", r.optInt("badApps"));
         JSONArray top = new JSONArray();
         JSONArray apps = r.optJSONArray("apps");
-        for (int i = 0; apps != null && i < apps.length() && top.length() < 3; i++) {
+        boolean appPowerAvailable = r.optBoolean("appPowerAvailable",
+                r.optDouble("uidMah", 0) > 0 && r.optDouble("uidMah", 0) <= DrainStats.MAX_REPORTED_MAH);
+        for (int i = 0; appPowerAvailable && apps != null && i < apps.length() && top.length() < 3; i++) {
             JSONObject a = apps.optJSONObject(i);
             if (a.optInt("uid") % 100000 < 10000) continue;
             top.put(new JSONObject().put("name", label(c, a)).put("mah", a.optDouble("mah")));

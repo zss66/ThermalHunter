@@ -133,6 +133,23 @@ final class Sheet {
         return this;
     }
 
+    /** Give a recycled list its own bounded scroll area below the fixed header. */
+    Sheet listContent(View content) {
+        int at = panel.indexOfChild(sv);
+        sv.removeView(body);
+        panel.removeView(sv);
+        panel.addView(body, at, new LinearLayout.LayoutParams(-1, -2));
+        int height = Math.min(440, panel.getResources().getConfiguration().screenHeightDp / 2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, u.dp(height), 1f);
+        lp.topMargin = u.dp(12);
+        panel.addView(content, at + 1, lp);
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        panel.setFocusableInTouchMode(true);
+        panel.requestFocus();
+        return this;
+    }
+
     /** 面板关闭（按钮、返回键或点外部）时回调。 */
     Sheet onDismiss(Runnable r) {
         dialog.setOnDismissListener(d -> r.run());

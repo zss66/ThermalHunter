@@ -115,6 +115,8 @@ public final class RootMain {
                 return act.setAppEnabled(strArg(a, 1), intArg(a, 2, 0), false);
             case "APP_ENABLE":
                 return act.setAppEnabled(strArg(a, 1), intArg(a, 2, 0), true);
+            case "APP_LIMITS":
+                return AppLimits.handle(strArg(a, 1), intArg(a, 2, -1), strArg(a, 3));
             case "KSU_KILL":
                 return act.killKsuProcs(strArg(a, 1));
             case "KSU_DISABLE":

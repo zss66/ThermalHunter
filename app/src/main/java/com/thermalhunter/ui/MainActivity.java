@@ -5,7 +5,6 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -18,15 +17,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.Editable;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -39,6 +35,7 @@ import com.thermalhunter.core.Analyzer;
 import com.thermalhunter.core.Analyzer.Entity;
 import com.thermalhunter.core.ModuleStatus;
 import com.thermalhunter.core.Monitor;
+import com.thermalhunter.core.ReleaseUpdate;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -62,6 +59,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private Monitor mon;
     private SharedPreferences prefs;
     private Ui u;
+    private AppPicker appPicker;
+    private boolean checkingUpdate;
+    private TextView updateStatus;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Analyzer.Result result;
     /** 监控页列表的分段：热源 / KSU / LSP / 唤醒。 */
@@ -108,6 +108,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         u = new Ui(this);
+        appPicker = new AppPicker(this, u);
+        ui.postDelayed(appPicker::warm, 500);
         getWindow().setStatusBarColor(u.bg);
         getWindow().setNavigationBarColor(u.card); // 与底部导航栏同色
         mon = Monitor.get(this);
@@ -151,6 +153,12 @@ public class MainActivity extends Activity implements Monitor.Listener {
         super.onPause();
         mon.removeListener(this);
         FloatService.stateListener = null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        appPicker.close();
+        super.onDestroy();
     }
 
     @Override
@@ -483,6 +491,11 @@ public class MainActivity extends Activity implements Monitor.Listener {
         toolShotDesc = u.text(shotSummary(), 12, u.dim, false);
         col.addView(menuCard(R.drawable.ic_shot, 0xFF10B981, L.s(R.string.shot_title), toolShotDesc, this::openShotPicker),
                 Ui.lp(-1, -2, 0, 0, 0, 0));
+
+        col.addView(u.sectionTitle(L.s(R.string.page_drain)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
+        TextView limitsDesc = u.text(L.s(R.string.limits_tool_desc), 12, u.dim, false);
+        col.addView(menuCard(R.drawable.ic_battery, u.accent, L.s(R.string.limits_title),
+                limitsDesc, this::openAppLimitsPicker));
 
         col.addView(u.sectionTitle(L.s(R.string.sec_display)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
         toolRefreshDesc = u.text(refreshSummary(), 12, u.dim, false);
@@ -917,6 +930,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         if (!e.isProtected && !e.isSelf) {
             switch (e.type) {
                 case Analyzer.APP:
+                    s.action(L.s(R.string.limits_title), Sheet.NORMAL, () -> showAppLimits(e.pkg, e.user, name));
                     s.action(L.s(R.string.act_force_stop), Sheet.PRIMARY, () -> run("FORCESTOP " + e.pkg + " " + e.user));
                     s.action(L.s(R.string.act_disable_app), Sheet.DANGER, () -> confirm(L.s(R.string.confirm_disable_title, name),
                             L.s(R.string.disable_app_msg), L.s(R.string.act_disable),
@@ -1034,6 +1048,58 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 .action(okLabel, Sheet.DANGER_FILLED, ok)
                 .action(L.s(R.string.cancel), Sheet.NORMAL, null)
                 .show();
+    }
+
+    void showAppLimits(String pkg, int user, String name) {
+        String command = "APP_LIMITS " + pkg + " " + user + " ";
+        mon.call(command + "query", result -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!result.optBoolean("ok")) {
+                new Sheet(this, u).title(L.s(R.string.limits_title), name)
+                        .add(u.note(result.optString("error"), u.bad))
+                        .action(L.s(R.string.close), Sheet.NORMAL, null).show();
+                return;
+            }
+            String mode = result.optString("background");
+            boolean backgroundBlocked = mode.equals("ignore") || mode.equals("deny") || mode.equals("errored");
+            String network = result.optString("network");
+            boolean canControlNetwork = !"unknown".equals(network);
+            boolean networkBlocked = "blocked".equals(network);
+            boolean networkPartial = "partial".equals(network);
+            Sheet sheet = new Sheet(this, u).title(L.s(R.string.limits_title), name + " · " + pkg);
+            sheet.add(u.note(L.s(backgroundBlocked ? R.string.limits_bg_blocked : R.string.limits_bg_allowed), u.dim));
+            int networkMessage = networkPartial ? R.string.limits_net_partial
+                    : networkBlocked ? R.string.limits_net_blocked : canControlNetwork ? R.string.limits_net_allowed
+                    : result.optBoolean("root") ? R.string.r_limits_firewall_unavailable : R.string.r_limits_need_root;
+            sheet.add(u.note(L.s(networkMessage), u.dim), Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+            sheet.add(u.note(L.s(R.string.limits_note), u.dim), Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+            sheet.action(L.s(backgroundBlocked ? R.string.limits_bg_restore : R.string.limits_bg_block),
+                    Sheet.NORMAL, () -> applyAppLimit(command, backgroundBlocked ? "background_default" : "background_block",
+                            pkg, user, name));
+            if (canControlNetwork && !networkBlocked) {
+                sheet.action(L.s(R.string.limits_net_block), Sheet.DANGER, () -> confirm(
+                        L.s(R.string.limits_net_block), L.s(R.string.limits_net_confirm, name),
+                        L.s(R.string.limits_net_block), () -> applyAppLimit(command, "network_block", pkg, user, name)));
+            }
+            if (networkBlocked || networkPartial) {
+                sheet.action(L.s(R.string.limits_net_restore), Sheet.NORMAL,
+                        () -> applyAppLimit(command, "network_allow", pkg, user, name));
+            }
+            sheet.action(L.s(R.string.close), Sheet.NORMAL, null).show();
+        });
+    }
+
+    private void applyAppLimit(String command, String action, String pkg, int user, String name) {
+        mon.call(command + action, result -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (result.optBoolean("ok")) {
+                showAppLimits(pkg, user, name);
+            } else {
+                new Sheet(this, u).title(L.s(R.string.limits_title), name)
+                        .add(u.note(result.optString("error"), u.bad))
+                        .action(L.s(R.string.ok), Sheet.PRIMARY, () -> showAppLimits(pkg, user, name)).show();
+            }
+        });
     }
 
     void run(String cmd) {
@@ -1276,10 +1342,53 @@ public class MainActivity extends Activity implements Monitor.Listener {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
+        String installed = ver;
+        updateStatus = u.text(checkingUpdate ? L.s(R.string.update_checking) : L.s(R.string.update_installed, installed),
+                12, u.dim, false);
+        s.addView(menuCard(R.drawable.ic_refresh, u.accent, L.s(R.string.update_check_title), updateStatus,
+                () -> checkForUpdate(installed)), Ui.lp(-1, -2, 0, u.dp(16), 0, 0));
         TextView about = u.text(L.s(R.string.about_text, ver), 12, u.dim, false);
         about.setGravity(Gravity.CENTER);
         about.setLineSpacing(u.dp(2), 1f);
         s.addView(about, Ui.lp(-1, -2, 0, u.dp(24), 0, 0));
+    }
+
+    private void checkForUpdate(String installed) {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        updateStatus.setText(L.s(R.string.update_checking));
+        new Thread(() -> {
+            ReleaseUpdate found = null;
+            try {
+                found = ReleaseUpdate.check(installed);
+            } catch (Exception e) {
+                android.util.Log.w("ThermalHunter", "Release check failed", e);
+            }
+            ReleaseUpdate release = found;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                checkingUpdate = false;
+                updateStatus.setText(L.s(R.string.update_installed, installed));
+                if (page != PAGE_SETTINGS) return;
+                if (release == null) {
+                    snack(L.s(R.string.update_check_failed), false);
+                } else if (!release.newer) {
+                    snack(L.s(R.string.update_up_to_date), true);
+                } else {
+                    new Sheet(this, u).title(L.s(R.string.update_available, release.version),
+                                    L.s(R.string.update_installed, installed))
+                            .action(L.s(release.hasApk() ? R.string.update_download : R.string.update_view_release),
+                                    Sheet.PRIMARY, () -> {
+                                        try {
+                                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.download)));
+                                        } catch (android.content.ActivityNotFoundException e) {
+                                            snack(L.s(R.string.update_no_browser), false);
+                                        }
+                                    })
+                            .action(L.s(R.string.cancel), Sheet.NORMAL, null).show();
+                }
+            });
+        }, "release-check").start();
     }
 
     // ------------------------------------------------------------------ 语言
@@ -1315,7 +1424,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private void applyLanguage(String tag) {
         if (tag.equals(L.tag(this))) return;
         L.set(this, tag);
-        appCache = null; // 应用名排序规则随语言变化
         if (FloatService.isRunning()) {
             android.content.Context app = getApplicationContext();
             FloatService.stop(app);
@@ -1485,175 +1593,17 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 });
     }
 
-    // ------------------------------------------------------------------ 应用选择列表（VPN 隐身 / 截图解除共用）
+    // ------------------------------------------------------------------ 应用选择列表
 
-    /** 一个可选应用。名称只读取一次；图标在列表显示后由后台线程逐个加载，加载过的会缓存。 */
-    private static final class AppItem {
-        final ApplicationInfo ai;
-        final String pkg, label, search;
-        final java.text.CollationKey sortKey;
-        volatile android.graphics.drawable.Drawable icon;
-
-        AppItem(ApplicationInfo ai, String label, java.text.Collator coll) {
-            this.ai = ai;
-            this.pkg = ai.packageName;
-            this.label = label;
-            this.search = (label + " " + pkg).toLowerCase(Locale.ROOT);
-            this.sortKey = coll.getCollationKey(label);
-        }
+    private void openAppLimitsPicker() {
+        appPicker.open(L.s(R.string.limits_title), L.s(R.string.limits_pick_app), L.s(R.string.limits_note),
+                java.util.Collections.emptySet(), null,
+                app -> showAppLimits(app.pkg, app.info.uid / 100_000, app.label));
     }
 
-    interface OnPicked {
-        void onPicked(java.util.Set<String> pkgs);
-    }
-
-    private static final long APP_CACHE_MS = 5 * 60_000;
-    private List<AppItem> appCache;
-    private long appCacheTime;
-    private boolean appsLoading;
-
-    /** 读取应用列表（有缓存时直接用），然后显示可勾选、可搜索的列表，已勾选的排在最前。 */
-    private void openAppPicker(String title, String sub, String note, java.util.Set<String> selected, OnPicked onSave) {
-        if (appCache != null && android.os.SystemClock.elapsedRealtime() - appCacheTime < APP_CACHE_MS) {
-            showAppPicker(appCache, title, sub, note, selected, onSave);
-            return;
-        }
-        if (appsLoading) return;
-        appsLoading = true;
-        snack(L.s(R.string.reading_apps), true);
-        new Thread(() -> {
-            List<AppItem> apps = loadApps();
-            ui.post(() -> {
-                appsLoading = false;
-                appCache = apps;
-                appCacheTime = android.os.SystemClock.elapsedRealtime();
-                ui.removeCallbacks(hideSnack);
-                snack.setVisibility(View.GONE);
-                if (!isFinishing() && !isDestroyed()) showAppPicker(apps, title, sub, note, selected, onSave);
-            });
-        }, "app-list").start();
-    }
-
-    /** 后台线程：第三方应用 + 更新过的系统应用（排除自己）。每个应用的名称只读一次。 */
-    private List<AppItem> loadApps() {
-        PackageManager pm = getPackageManager();
-        java.text.Collator coll = java.text.Collator.getInstance();
-        List<AppItem> apps = new ArrayList<>();
-        for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
-            boolean system = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-            if (getPackageName().equals(ai.packageName)) continue;
-            if (system && (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0) continue;
-            String label;
-            try {
-                label = ai.loadLabel(pm).toString();
-            } catch (Throwable t) {
-                label = ai.packageName;
-            }
-            apps.add(new AppItem(ai, label, coll));
-        }
-        return apps;
-    }
-
-    private void showAppPicker(List<AppItem> all, String title, String sub, String note,
-                               java.util.Set<String> selected, OnPicked onSave) {
-        java.util.Set<String> working = new java.util.HashSet<>(selected);
-        // 已勾选的排在最前，其余按名称排序；只在打开时排一次，勾选过程中不跳动
-        List<AppItem> apps = new ArrayList<>(all);
-        apps.sort((a, b) -> {
-            boolean sa = selected.contains(a.pkg), sb = selected.contains(b.pkg);
-            if (sa != sb) return sa ? -1 : 1;
-            return a.sortKey.compareTo(b.sortKey);
-        });
-        Sheet s = new Sheet(this, u).title(title, sub);
-
-        // 固定在顶部的搜索框
-        EditText search = new EditText(this);
-        search.setHint(L.s(R.string.search_apps));
-        search.setSingleLine(true);
-        search.setTextSize(14);
-        search.setTextColor(u.fg);
-        search.setHintTextColor(u.dim);
-        search.setBackground(Ui.round(u.sunken, u.dp(12)));
-        search.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
-
-        LinearLayout list = u.col();
-        final List<View> rows = new ArrayList<>();
-        final List<ImageView> icons = new ArrayList<>();
-        for (AppItem app : apps) {
-            LinearLayout r = u.row();
-            r.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
-            r.setBackground(Ui.round(u.sunken, u.dp(14)));
-            ImageView icon = new ImageView(this);
-            if (app.icon != null) icon.setImageDrawable(app.icon);
-            r.addView(icon, Ui.lp(u.dp(34), u.dp(34), 0, 0, u.dp(10), 0));
-            LinearLayout c = u.col();
-            TextView t = u.text(app.label, 14, u.fg, true);
-            t.setSingleLine(true);
-            t.setEllipsize(TextUtils.TruncateAt.END);
-            c.addView(t);
-            TextView pt = u.text(app.pkg, 11, u.dim, false);
-            pt.setSingleLine(true);
-            pt.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            c.addView(pt);
-            r.addView(c, Ui.weight(1));
-            Switch sw = new Switch(this);
-            sw.setChecked(working.contains(app.pkg));
-            sw.setOnCheckedChangeListener((b, on) -> {
-                if (on) working.add(app.pkg);
-                else working.remove(app.pkg);
-            });
-            r.addView(sw, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
-            r.setOnClickListener(v -> sw.toggle());
-            list.addView(r, Ui.lp(-1, -2, 0, rows.isEmpty() ? 0 : u.dp(8), 0, 0));
-            rows.add(r);
-            icons.add(icon);
-        }
-        TextView empty = u.text(L.s(R.string.no_match), 13, u.dim, false);
-        empty.setPadding(0, u.dp(16), 0, 0);
-        empty.setVisibility(View.GONE);
-        list.addView(empty);
-
-        search.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence x, int a, int b, int c) {}
-            public void onTextChanged(CharSequence x, int a, int b, int c) {}
-            public void afterTextChanged(Editable e) {
-                String q = e.toString().trim().toLowerCase(Locale.ROOT);
-                int shown = 0;
-                for (int i = 0; i < rows.size(); i++) {
-                    boolean match = q.isEmpty() || apps.get(i).search.contains(q);
-                    rows.get(i).setVisibility(match ? View.VISIBLE : View.GONE);
-                    if (match) shown++;
-                }
-                empty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
-            }
-        });
-
-        s.pin(search);
-        s.add(list);
-        s.add(u.note(note, u.dim), Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
-        s.action(L.s(R.string.save), Sheet.PRIMARY, () -> onSave.onPicked(working));
-        s.action(L.s(R.string.cancel), Sheet.NORMAL, null);
-
-        // 图标按列表顺序在后台加载，面板关闭即停止
-        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
-        s.onDismiss(() -> closed.set(true));
-        s.show();
-        PackageManager pm = getPackageManager();
-        new Thread(() -> {
-            for (int i = 0; i < apps.size() && !closed.get(); i++) {
-                AppItem app = apps.get(i);
-                if (app.icon == null) {
-                    try {
-                        app.icon = app.ai.loadIcon(pm);
-                    } catch (Throwable ignored) {
-                        continue;
-                    }
-                    ImageView iv = icons.get(i);
-                    android.graphics.drawable.Drawable d = app.icon;
-                    ui.post(() -> iv.setImageDrawable(d));
-                }
-            }
-        }, "app-icons").start();
+    private void openAppPicker(String title, String sub, String note, java.util.Set<String> selected,
+                               java.util.function.Consumer<java.util.Set<String>> onSave) {
+        appPicker.open(title, sub, note, selected, onSave, null);
     }
 
     // ------------------------------------------------------------------ 截图限制解除

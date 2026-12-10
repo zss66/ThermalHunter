@@ -32,6 +32,9 @@ public final class DrainStats {
     public static final int OK = 0, WARN = 1, BAD = 2;
 
     private static final long MIN = 60_000L, HOUR = 3_600_000L;
+    // Checkin reports mAh. Leave room for charging cycles and model error without
+    // treating vendor counters in undocumented units as estimates.
+    public static final double MAX_REPORTED_MAH = 100_000;
 
     /** batterystats 中各耗电组件的 checkin 标签 → 名称（root 端解析，存为文字令牌，App 端再翻译）。 */
     private static final Map<String, String> COMPONENTS = new HashMap<>();
@@ -75,7 +78,7 @@ public final class DrainStats {
         long[] bt = null, dc = null;
         double capacity = 0, consumed = 0;
         long screenOnMs = -1;
-        boolean any = false;
+        boolean any = false, hasUidPower = false, validUidPower = true;
 
         String line;
         while ((line = in.readLine()) != null) {
@@ -114,12 +117,17 @@ public final class DrainStats {
                     break;
                 case "pwi": {
                     if (a.length < 6) break;
-                    double mah = toDouble(a[5]);
+                    double mah = parsePower(a[5]);
                     if (a[4].equals("uid")) {
+                        hasUidPower = true;
+                        if (!validMah(mah)) {
+                            validUidPower = false;
+                            break;
+                        }
                         Uid u = uid(uids, uid);
                         u.mah += mah;
-                        if (a.length >= 8) u.screenMah += toDouble(a[7]);
-                    } else if (uid == 0 && mah > 0) {
+                        if (a.length >= 8 && validMah(toDouble(a[7]))) u.screenMah += toDouble(a[7]);
+                    } else if (uid == 0 && mah > 0 && validMah(mah)) {
                         components.merge(a[4], mah, Double::sum);
                     }
                     break;
@@ -195,8 +203,8 @@ public final class DrainStats {
         o.put("screenOffAwakeMs", screenOffAwake);
         o.put("screenOnMs", screenOnMs >= 0 ? screenOnMs : Math.max(0, onBattery - screenOff));
         if (capacity <= 0 && bt.length > 8) capacity = bt[8];
-        o.put("capacity", capacity);
-        o.put("consumedMah", consumed);
+        o.put("capacity", validMah(capacity) ? capacity : 0);
+        o.put("consumedMah", validMah(consumed) ? consumed : 0);
         if (dc != null) {
             o.put("dischargePct", Math.max(dc[0], dc[1]));
             o.put("screenOnPct", dc[2]);
@@ -211,6 +219,7 @@ public final class DrainStats {
         JSONArray ca = new JSONArray();
         for (Map.Entry<String, Double> e : comps) {
             if (ca.length() >= 8) break;
+            if (!validMah(e.getValue())) continue;
             String name = COMPONENTS.get(e.getKey());
             ca.put(new JSONObject().put("name", name != null ? name : e.getKey()).put("mah", round1(e.getValue())));
         }
@@ -219,7 +228,15 @@ public final class DrainStats {
         // 各 uid
         double uidTotal = 0;
         for (Uid u : uids.values()) uidTotal += Math.max(0, u.mah);
-        o.put("uidMah", round1(uidTotal));
+        boolean appPowerAvailable = hasUidPower && validUidPower && validMah(uidTotal);
+        o.put("appPowerAvailable", appPowerAvailable);
+        o.put("uidMah", appPowerAvailable ? round1(uidTotal) : 0);
+        if (!appPowerAvailable) {
+            for (Uid u : uids.values()) {
+                u.mah = 0;
+                u.screenMah = 0;
+            }
+        }
         List<Uid> list = new ArrayList<>(uids.values());
         list.sort((x, y) -> {
             int c = Double.compare(y.mah, x.mah);
@@ -254,7 +271,7 @@ public final class DrainStats {
         o.put("apps", apps);
         o.put("kernelWakelocks", topNameTime(kernelWl, 6));
         o.put("wakeReasons", topNameTime(wakeReasons, 6));
-        analyze(o, null);
+        // app_process has no Application context. Diagnose and translate on the app side.
         return o;
     }
 
@@ -296,9 +313,17 @@ public final class DrainStats {
             }
         }
 
-        double uidTotal = Math.max(1, o.optDouble("uidMah", 0));
+        double reportedUidMah = o.optDouble("uidMah", 0);
         double hours = onBattery / (double) HOUR;
         JSONArray apps = o.optJSONArray("apps");
+        // Old cached reports predate validation and may contain the same outliers.
+        boolean appPowerAvailable = o.optBoolean("appPowerAvailable", reportedUidMah > 0)
+                && validMah(reportedUidMah);
+        for (int i = 0; appPowerAvailable && apps != null && i < apps.length(); i++) {
+            appPowerAvailable = validMah(apps.getJSONObject(i).optDouble("mah", 0));
+        }
+        o.put("appPowerAvailable", appPowerAvailable);
+        double uidTotal = appPowerAvailable ? Math.max(1, reportedUidMah) : 1;
         int bad = 0, warn = 0;
         if (apps != null) {
             for (int i = 0; i < apps.length(); i++) {
@@ -309,7 +334,7 @@ public final class DrainStats {
                 boolean self = selfPkg != null && pk != null && pk.toString().contains("\"" + selfPkg + "\"");
                 // 只判定普通应用；系统 uid（<10000）展示但不标异常，避免误伤
                 if (uid % 100000 >= 10000 && !self && onBattery >= 30 * MIN) {
-                    judgeApp(a, onBattery, hours, uidTotal, reasons, warns);
+                    judgeApp(a, onBattery, hours, uidTotal, appPowerAvailable, reasons, warns);
                 }
                 int level = !reasons.isEmpty() ? BAD : !warns.isEmpty() ? WARN : OK;
                 if (level == BAD) bad++;
@@ -329,10 +354,10 @@ public final class DrainStats {
     }
 
     private static void judgeApp(JSONObject a, long onBattery, double hours, double uidTotal,
-                                 List<String> bad, List<String> warn) {
+                                 boolean appPowerAvailable, List<String> bad, List<String> warn) {
         long top = a.optLong("topMs");
         long fgs = a.optLong("fgsMs");
-        double mah = a.optDouble("mah", 0);
+        double mah = appPowerAvailable ? a.optDouble("mah", 0) : 0;
         double share = mah / uidTotal;
         // 前台服务（音乐、导航、录音等）在后台运行是用户预期的：相关项最多标为「可疑」
         String fgsNote = fgs >= 30 * MIN ? L.s(R.string.ds_fgs_note, dur(fgs)) : "";
@@ -447,6 +472,10 @@ public final class DrainStats {
         return r;
     }
 
+    private static boolean validMah(double value) {
+        return value >= 0 && value <= MAX_REPORTED_MAH;
+    }
+
     private static double round1(double v) {
         return Math.round(v * 10) / 10.0;
     }
@@ -468,6 +497,14 @@ public final class DrainStats {
             } catch (Exception e2) {
                 return 0;
             }
+        }
+    }
+
+    private static double parsePower(String s) {
+        try {
+            return Double.parseDouble(s.trim());
+        } catch (NumberFormatException e) {
+            return Double.NaN;
         }
     }
 

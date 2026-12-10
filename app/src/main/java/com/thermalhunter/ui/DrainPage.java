@@ -76,9 +76,9 @@ final class DrainPage {
         if (last != null && last.optBoolean("ok")) {
             try {
                 DrainStats.analyze(last, a.getPackageName());
+                report = last;
             } catch (Exception ignored) {
             }
-            report = last;
         }
         render();
     }
@@ -102,20 +102,26 @@ final class DrainPage {
             loading = false;
             fetchedAt = System.currentTimeMillis();
             if (!r.optBoolean("ok")) {
-                sub.setText(L.s(R.string.dp_read_failed));
-                a.snack(L.s(R.string.dp_read_failed_msg, r.optString("error")), false);
-                if (report == null) render();
+                showReadError(r.optString("error"));
                 return;
             }
             try {
                 DrainStats.analyze(r, a.getPackageName());
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                showReadError(e.toString());
+                return;
             }
             report = r;
             render();
             final android.content.Context app = a.getApplicationContext();
             new Thread(() -> DrainWatcher.record(app, r), "drain-record").start();
         });
+    }
+
+    private void showReadError(String error) {
+        if (report == null) render();
+        sub.setText(L.s(R.string.dp_read_failed));
+        a.snack(L.s(R.string.dp_read_failed_msg, error), false);
     }
 
     /** 底部导航上的提示点：有严重异常时为 true。 */
@@ -168,7 +174,12 @@ final class DrainPage {
             (o.optInt("level") != DrainStats.OK ? flagged : rest).add(o);
         }
         flagged.sort((x, y) -> Integer.compare(y.optInt("level"), x.optInt("level")));
-        double total = Math.max(1, r.optDouble("uidMah", 0));
+        boolean appPowerAvailable = r.optBoolean("appPowerAvailable");
+        double total = appPowerAvailable ? Math.max(1, r.optDouble("uidMah", 0)) : 0;
+        if (!appPowerAvailable) {
+            body.addView(u.note(L.s(R.string.dp_app_power_unavailable), u.dim),
+                    Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
+        }
         if (!flagged.isEmpty()) {
             section(L.s(R.string.dp_sec_flagged, flagged.size()));
             for (JSONObject o : flagged) body.addView(appCard(o, total), Ui.lp(-1, -2, 0, 0, 0, u.dp(8)));
@@ -325,9 +336,11 @@ final class DrainPage {
         m.setLineSpacing(u.dp(1), 1f);
         c.addView(m, Ui.lp(-1, -2, 0, u.dp(3), 0, 0));
         double mah = o.optDouble("mah", 0);
-        Ui.Bar bar = new Ui.Bar(a, u.track);
-        bar.set((float) (mah / total), level == DrainStats.OK ? u.accent : level == DrainStats.BAD ? u.bad : u.warn);
-        c.addView(bar, Ui.lp(-1, u.dp(3), 0, u.dp(8), 0, 0));
+        if (total > 0) {
+            Ui.Bar bar = new Ui.Bar(a, u.track);
+            bar.set((float) (mah / total), level == DrainStats.OK ? u.accent : level == DrainStats.BAD ? u.bad : u.warn);
+            c.addView(bar, Ui.lp(-1, u.dp(3), 0, u.dp(8), 0, 0));
+        }
         String rs = reasonsText(o);
         if (!rs.isEmpty()) {
             TextView rv = u.text(rs, 12, level == DrainStats.BAD ? u.bad : u.warn, false);
@@ -336,14 +349,16 @@ final class DrainPage {
         }
         row.addView(c, Ui.weight(1));
 
-        LinearLayout vc = u.col();
-        vc.setGravity(Gravity.END);
-        TextView v = u.text(mah >= 10 ? String.valueOf(Math.round(mah)) : String.format(Locale.US, "%.1f", mah),
-                17, level == DrainStats.OK ? u.fg : level == DrainStats.BAD ? u.bad : u.warn, true);
-        v.setFontFeatureSettings("tnum");
-        vc.addView(v);
-        vc.addView(u.text("mAh · " + Math.round(mah / total * 100) + "%", 10, u.dim, false));
-        row.addView(vc, Ui.lp(-2, -2, u.dp(10), 0, 0, 0));
+        if (total > 0) {
+            LinearLayout vc = u.col();
+            vc.setGravity(Gravity.END);
+            TextView v = u.text(mah >= 10 ? String.valueOf(Math.round(mah)) : String.format(Locale.US, "%.1f", mah),
+                    17, level == DrainStats.OK ? u.fg : level == DrainStats.BAD ? u.bad : u.warn, true);
+            v.setFontFeatureSettings("tnum");
+            vc.addView(v);
+            vc.addView(u.text("mAh · " + Math.round(mah / total * 100) + "%", 10, u.dim, false));
+            row.addView(vc, Ui.lp(-2, -2, u.dp(10), 0, 0, 0));
+        }
 
         row.setOnClickListener(x -> showDetail(o, name, total));
         return row;
@@ -399,8 +414,10 @@ final class DrainPage {
         double mah = o.optDouble("mah", 0);
         int lc = o.optInt("level") == DrainStats.BAD ? u.bad : o.optInt("level") == DrainStats.WARN ? u.warn : u.fg;
         List<Object[]> stats = new ArrayList<>();
-        stats.add(new Object[]{L.s(R.string.st_est_drain), String.format(Locale.US, "%.1f mAh", mah), lc});
-        stats.add(new Object[]{L.s(R.string.st_share), Math.round(mah / total * 100) + "%", u.fg});
+        if (total > 0) {
+            stats.add(new Object[]{L.s(R.string.st_est_drain), String.format(Locale.US, "%.1f mAh", mah), lc});
+            stats.add(new Object[]{L.s(R.string.st_share), Math.round(mah / total * 100) + "%", u.fg});
+        }
         stats.add(new Object[]{L.s(R.string.st_fg_use), DrainStats.dur(o.optLong("topMs")), u.fg});
         stats.add(new Object[]{L.s(R.string.st_bg_wl), o.optLong("bgWlMs") > 0 ? DrainStats.dur(o.optLong("bgWlMs")) : "--", u.fg});
         stats.add(new Object[]{L.s(R.string.st_wl_total), DrainStats.dur(o.optLong("wlMs")), u.fg});
@@ -436,6 +453,7 @@ final class DrainPage {
         if (uid % 100000 >= 10000 && pk != null && pk.length() == 1 && !pk.optString(0).equals(a.getPackageName())) {
             String pkg = pk.optString(0);
             int user = uid / 100000;
+            s.action(L.s(R.string.limits_title), Sheet.NORMAL, () -> a.showAppLimits(pkg, user, name));
             s.action(L.s(R.string.act_force_stop), Sheet.PRIMARY, () -> a.run("FORCESTOP " + pkg + " " + user));
             s.action(L.s(R.string.act_disable_app), Sheet.DANGER, () -> a.confirm(L.s(R.string.confirm_disable_title, name),
                     L.s(R.string.dp_disable_msg), L.s(R.string.act_disable),
@@ -471,7 +489,10 @@ final class DrainPage {
             List<String> t = new ArrayList<>();
             for (int i = 0; i < top.length(); i++) {
                 JSONObject x = top.optJSONObject(i);
-                t.add(x.optString("name") + " " + Math.round(x.optDouble("mah")) + "mAh");
+                double mah = x.optDouble("mah");
+                if (mah >= 0 && mah <= DrainStats.MAX_REPORTED_MAH) {
+                    t.add(x.optString("name") + " " + Math.round(mah) + "mAh");
+                }
             }
             TextView tv = u.text(L.s(R.string.dp_h_top3, TextUtils.join(L.s(R.string.list_sep), t)), 12, u.dim, false);
             c.addView(tv, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
