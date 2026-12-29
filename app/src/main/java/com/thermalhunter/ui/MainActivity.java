@@ -160,6 +160,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     @Override
     protected void onDestroy() {
         appPicker.close();
+        if (rootHideUi != null) rootHideUi.close();
         super.onDestroy();
     }
 
@@ -524,7 +525,10 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 if (!isFinishing() && !isDestroyed() && toolHideDesc != null) toolHideDesc.setText(s);
             });
         }
-        CompatFix.query((ok, msg, st) -> toolCompatDesc.setText(ok ? compatDesc(st) : L.s(R.string.need_root_tap)));
+        CompatFix.query((ok, msg, st) -> {
+            if (isFinishing() || isDestroyed()) return;
+            toolCompatDesc.setText(ok ? compatDesc(st) : L.s(R.string.need_root_tap));
+        });
     }
 
     private String refreshSummary() {
@@ -1527,6 +1531,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private void openCompatSheet() {
         snack(L.s(R.string.compat_checking_fix), true);
         CompatFix.query((ok, msg, st) -> {
+            if (isFinishing() || isDestroyed()) return;
             snack.setVisibility(View.GONE);
             if (!ok || st == null) {
                 snack(msg, false);
@@ -1567,6 +1572,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private void runCompat(boolean enable) {
         snack(L.s(enable ? R.string.enabling : R.string.restoring), true);
         CompatFix.set(enable, (ok, msg, st) -> {
+            if (isFinishing() || isDestroyed()) return;
             snack(msg, ok);
             if (st != null) toolCompatDesc.setText(compatDesc(st));
             else toolCompatDesc.setText(ok ? CompatFix.desc(null) : L.s(R.string.need_root_tap));

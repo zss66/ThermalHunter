@@ -45,6 +45,7 @@ final class RootHide {
     static final String CONFIG_CONF = MOD_DATA_DIR + "/config.conf";
     static final String TARGETS_LIST = MOD_DATA_DIR + "/targets.list";
     static final String STATUS_JSON = MOD_DATA_DIR + "/status.json";
+    static final String BOOT_MARKER = MOD_DATA_DIR + "/.booting";
 
     static final String MOD_ID = "thermalhunter_hide";
     static final String MOD_DIR = KsuModules.MODULES_DIR + "/" + MOD_ID;
@@ -242,7 +243,7 @@ final class RootHide {
         checks.put(checkKsuZygiskStack(ksuMods, ksudVer, ksuFeatures, znctl,
                 susfsDetected, susfs4ksuActive, modInstalled, modEnabled,
                 modInfo.optString("version", ""), modSafeMode, modStatus));
-        checks.put(checkBootProps());
+        checks.put(checkBootProps(Boolean.TRUE.equals(moduleConf.get("SPOOF_DEBUG_PROPS"))));
         checks.put(checkDebugSettings(debugHide, hookActive, targets));
         checks.put(checkAppListExposure(sdkInt, hmaActive, appListHide, hookActive,
                 targets, hiddenPkgs, detectedSensitive));
@@ -442,12 +443,23 @@ final class RootHide {
                 T.k("r_diag_stack_title"), detail.toString(), fixAction, fixLabel, false);
     }
 
-    private static JSONObject checkBootProps() throws JSONException {
-        Map<String, String> props = new LinkedHashMap<>();
-        for (String key : BOOT_PROP_KEYS) {
-            props.put(key, Sys.prop(key));
+    static boolean shouldResetBuildTags(String cur) {
+        return cur != null && !cur.isEmpty() && !"release-keys".equals(cur);
+    }
+
+    static boolean shouldOfferBootPropFix(RootHidePolicy.PropEval eval, boolean spoofDebugProps) {
+        if (eval == null || "ok".equals(eval.level)) return false;
+        if (!eval.badProps.isEmpty() || spoofDebugProps) return true;
+        for (String prop : eval.warnProps) {
+            if (!"ro.debuggable".equals(prop) && !"ro.secure".equals(prop)) {
+                return true;
+            }
         }
-        RootHidePolicy.PropEval eval = RootHidePolicy.evaluateBootProps(props);
+        return false;
+    }
+
+    static JSONObject buildBootPropsCheck(RootHidePolicy.PropEval eval, boolean spoofDebugProps)
+            throws JSONException {
         if ("ok".equals(eval.level)) {
             return makeCheck("boot_props", "ok",
                     T.k("r_diag_props_title"), T.k("r_diag_props_ok"), "", "", false);
@@ -455,9 +467,20 @@ final class RootHide {
         String detail = "bad".equals(eval.level)
                 ? T.k("r_diag_props_bad", joinStrings(eval.badProps, ", "))
                 : T.k("r_diag_props_warn", joinStrings(eval.warnProps, ", "));
+        boolean canFix = shouldOfferBootPropFix(eval, spoofDebugProps);
         return makeCheck("boot_props", eval.level,
                 T.k("r_diag_props_title"), detail,
-                "HIDE_FIX_PROPS_NOW", T.k("r_fix_props_now"), false);
+                canFix ? "HIDE_FIX_PROPS_NOW" : "",
+                canFix ? T.k("r_fix_props_now") : "",
+                false);
+    }
+
+    private static JSONObject checkBootProps(boolean spoofDebugProps) throws JSONException {
+        Map<String, String> props = new LinkedHashMap<>();
+        for (String key : BOOT_PROP_KEYS) {
+            props.put(key, Sys.prop(key));
+        }
+        return buildBootPropsCheck(RootHidePolicy.evaluateBootProps(props), spoofDebugProps);
     }
 
     private static JSONObject checkDebugSettings(
@@ -764,7 +787,7 @@ final class RootHide {
                 }
             }
         }
-        if ("test-keys".equals(Sys.prop("ro.build.tags"))) {
+        if (shouldResetBuildTags(Sys.prop("ro.build.tags"))) {
             if ((int) Sys.exec(resetprop, "-n", "ro.build.tags", "release-keys")[0] == 0) {
                 modified.add("ro.build.tags");
             }
@@ -881,6 +904,18 @@ final class RootHide {
         }
         KsuModules.invalidate();
 
+        // Clear any stale bootloop marker and safeMode latch left by a prior boot/install.
+        new File(BOOT_MARKER).delete();
+        JSONObject postInstStatus = readJsonObjectFile(STATUS_JSON);
+        boolean freshFromInstaller = postInstStatus != null && !postInstStatus.optBoolean("safeMode", true);
+        int modVc = freshFromInstaller ? postInstStatus.optInt("moduleVersionCode", 0) : 0;
+        if (modVc <= 0) {
+            modVc = readModuleVersionCode(MOD_DIR + "/module.prop");
+        }
+        if (modVc <= 0 && postInstStatus != null) {
+            modVc = postInstStatus.optInt("moduleVersionCode", 0);
+        }
+
         Map<String, Boolean> conf = RootHidePolicy.parseConfigConf(prevConf);
         String confContent = prevConf != null ? prevConf : RootHidePolicy.formatConfigConf(conf);
         writeAtomic(new File(CONFIG_CONF),
@@ -920,6 +955,22 @@ final class RootHide {
             trickySynced = syncTrickyImpl(targets, readInstalledPackages());
         }
 
+        JSONObject freshStatus = new JSONObject()
+                .put("moduleVersionCode", modVc)
+                .put("safeMode", false)
+                .put("bootTime", 0)
+                .put("postFsRan", false)
+                .put("serviceRan", false)
+                .put("propsModified", toJsonArray(propsModified))
+                .put("compatCleaned", compatCleaned)
+                .put("susfsDetected", resolveSusfs() != null)
+                .put("susfs4ksuActive", isKsuModActive(KsuModules.get(), "susfs4ksu"))
+                .put("susfsApplied", susfsApplied)
+                .put("trickySynced", trickySynced);
+        writeAtomic(new File(STATUS_JSON),
+                (freshStatus.toString() + "\n").getBytes(StandardCharsets.UTF_8),
+                ROOT_UID, ROOT_UID, 0600, 0700);
+
         JSONObject live = new JSONObject()
                 .put("compatCleaned", compatCleaned)
                 .put("propsModified", toJsonArray(propsModified))
@@ -929,6 +980,23 @@ final class RootHide {
         return ok(T.k("r_hide_module_installed", propsModified.size(), susfsApplied, trickySynced))
                 .put("liveActions", live)
                 .put("needsSoftReboot", false);
+    }
+
+    private static int readModuleVersionCode(String propPath) {
+        String prop = Sys.readAll(propPath, 16 * 1024);
+        if (prop == null) return 0;
+        for (String line : prop.split("\\r?\\n")) {
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            if ("versionCode".equals(line.substring(0, eq).trim())) {
+                try {
+                    return Integer.parseInt(line.substring(eq + 1).trim());
+                } catch (NumberFormatException ignored) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
     }
 
     private static int applySusfsLive() {

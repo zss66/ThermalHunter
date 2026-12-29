@@ -9,6 +9,7 @@ import org.junit.Test;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -195,6 +196,60 @@ public class RootHideLogicTest {
                         + "com.icbc\n",
                 merged.content
         );
+    }
+
+    @Test
+    public void shouldResetBuildTagsMatchesAnyNonEmptyNonReleaseValue() {
+        assertTrue(RootHide.shouldResetBuildTags("dev-keys"));
+        assertTrue(RootHide.shouldResetBuildTags("test-keys"));
+        assertTrue(RootHide.shouldResetBuildTags("release-keys,test-keys"));
+        assertFalse(RootHide.shouldResetBuildTags("release-keys"));
+        assertFalse(RootHide.shouldResetBuildTags(""));
+        assertFalse(RootHide.shouldResetBuildTags(null));
+    }
+
+    @Test
+    public void buildBootPropsCheckOmitsNoOpFixWhenOnlyDebugPropsWarnAndDisabled() throws Exception {
+        Map<String, String> debugWarnOnly = new LinkedHashMap<>();
+        debugWarnOnly.put("ro.boot.verifiedbootstate", "green");
+        debugWarnOnly.put("ro.boot.flash.locked", "1");
+        debugWarnOnly.put("ro.boot.vbmeta.device_state", "locked");
+        debugWarnOnly.put("ro.boot.veritymode", "enforcing");
+        debugWarnOnly.put("ro.build.tags", "release-keys");
+        debugWarnOnly.put("ro.build.type", "user");
+        debugWarnOnly.put("ro.debuggable", "1");
+        debugWarnOnly.put("ro.secure", "0");
+        RootHidePolicy.PropEval eval = RootHidePolicy.evaluateBootProps(debugWarnOnly);
+
+        JSONObject checkOff = RootHide.buildBootPropsCheck(eval, false);
+        assertEquals("warn", checkOff.getString("level"));
+        assertEquals("", checkOff.getString("fixAction"));
+        assertEquals("", checkOff.getString("fixLabel"));
+
+        JSONObject checkOn = RootHide.buildBootPropsCheck(eval, true);
+        assertEquals("warn", checkOn.getString("level"));
+        assertEquals("HIDE_FIX_PROPS_NOW", checkOn.getString("fixAction"));
+        assertFalse(checkOn.getString("fixLabel").isEmpty());
+    }
+
+    @Test
+    public void buildBootPropsCheckOffersFixForDevKeysAndNonDebugWarnProps() throws Exception {
+        Map<String, String> devKeys = new LinkedHashMap<>();
+        devKeys.put("ro.build.tags", "dev-keys");
+        JSONObject devKeysCheck = RootHide.buildBootPropsCheck(
+                RootHidePolicy.evaluateBootProps(devKeys), false);
+        assertEquals("bad", devKeysCheck.getString("level"));
+        assertEquals("HIDE_FIX_PROPS_NOW", devKeysCheck.getString("fixAction"));
+        assertFalse(devKeysCheck.getString("fixLabel").isEmpty());
+
+        Map<String, String> userdebugWarn = new LinkedHashMap<>();
+        userdebugWarn.put("ro.build.type", "userdebug");
+        userdebugWarn.put("ro.debuggable", "1");
+        JSONObject userdebugCheck = RootHide.buildBootPropsCheck(
+                RootHidePolicy.evaluateBootProps(userdebugWarn), false);
+        assertEquals("warn", userdebugCheck.getString("level"));
+        assertEquals("HIDE_FIX_PROPS_NOW", userdebugCheck.getString("fixAction"));
+        assertFalse(userdebugCheck.getString("fixLabel").isEmpty());
     }
 
     private static Set<String> jsonArrayToSet(JSONArray arr) {

@@ -507,5 +507,79 @@ else
 fi
 assert_json "$S8B/data/status.json" "d['safeMode'] is True and d['serviceRan'] is False" "safeMode=true leaves status.json untouched"
 
+printf '\n=== 9. customize.sh clears .booting and safeMode:true while preserving config.conf and targets.list ===\n'
+S9="$TMP_ROOT/case9"
+mkdir -p "$S9/data" "$S9/bin"
+make_module_copy "$S9/mod"
+cat > "$S9/data/config.conf" <<'EOF'
+PROP_SPOOF=1
+SPOOF_DEBUG_PROPS=1
+CLEAN_COMPAT_RESIDUE=1
+SUSFS_AUTO=1
+TRICKY_SYNC=1
+EOF
+printf 'com.icbc\n' > "$S9/data/targets.list"
+: > "$S9/data/.booting"
+printf '{"moduleVersionCode":21,"safeMode":true,"bootTime":123,"postFsRan":false,"serviceRan":false,"propsModified":[],"compatCleaned":false,"susfsDetected":false,"susfs4ksuActive":false,"susfsApplied":0,"trickySynced":0}\n' > "$S9/data/status.json"
+chmod 700 "$S9/data"
+chmod 600 "$S9/data/config.conf" "$S9/data/targets.list" "$S9/data/status.json"
+
+DATA_DIR="$S9/data" MODPATH="$S9/mod" sh "$S9/mod/customize.sh" >/dev/null
+assert_file_missing "$S9/data/.booting" "customize.sh removes stale .booting after circuit breaker"
+assert_mode "$S9/data/status.json" "600" "customize.sh sets status.json mode 600"
+assert_mode "$S9/data/config.conf" "600" "customize.sh keeps config.conf mode 600"
+assert_mode "$S9/data/targets.list" "600" "customize.sh keeps targets.list mode 600"
+assert_json "$S9/data/status.json" \
+    "d['safeMode'] is False and d['postFsRan'] is False and d['serviceRan'] is False and d['propsModified'] == [] and d['moduleVersionCode'] == 22" \
+    "customize.sh resets status.json safeMode to false with current versionCode"
+if grep -Fxq 'TRICKY_SYNC=1' "$S9/data/config.conf" \
+    && grep -Fxq 'SPOOF_DEBUG_PROPS=1' "$S9/data/config.conf"; then
+    pass "customize.sh preserves existing config.conf after circuit-breaker trip"
+else
+    fail "customize.sh altered config.conf after circuit-breaker trip"
+fi
+if grep -Fxq 'com.icbc' "$S9/data/targets.list"; then
+    pass "customize.sh preserves existing targets.list after circuit-breaker trip"
+else
+    fail "customize.sh altered targets.list after circuit-breaker trip"
+fi
+
+printf '\n=== 10. post-fs-data.sh resets ro.build.tags=dev-keys to release-keys ===\n'
+S10="$TMP_ROOT/case10"
+mkdir -p "$S10/data" "$S10/bin"
+make_module_copy "$S10/mod"
+cat > "$S10/data/config.conf" <<'EOF'
+PROP_SPOOF=1
+SPOOF_DEBUG_PROPS=0
+CLEAN_COMPAT_RESIDUE=0
+SUSFS_AUTO=0
+TRICKY_SYNC=0
+EOF
+chmod 700 "$S10/data"
+chmod 600 "$S10/data/config.conf"
+cat > "$S10/bin/getprop" <<'EOF'
+#!/bin/sh
+case "$1" in
+    ro.build.tags) printf '%s\n' "dev-keys" ;;
+    *) printf '\n' ;;
+esac
+EOF
+chmod 755 "$S10/bin/getprop"
+make_mock_resetprop "$S10/bin/resetprop" "$S10/resetprop.log"
+: > "$S10/resetprop.log"
+
+DATA_DIR="$S10/data" MODDIR="$S10/mod" COMPAT_FILE="$S10/compat_enforce" \
+RESETPROP_BIN="$S10/bin/resetprop" GETPROP_BIN="$S10/bin/getprop" \
+sh "$S10/mod/post-fs-data.sh"
+
+if grep -Fxq -- '-n ro.build.tags release-keys' "$S10/resetprop.log"; then
+    pass "post-fs-data.sh resets ro.build.tags=dev-keys to release-keys"
+else
+    fail "post-fs-data.sh did not reset dev-keys: $(cat "$S10/resetprop.log")"
+fi
+assert_json "$S10/data/status.json" \
+    "d['propsModified'] == ['ro.build.tags'] and d['safeMode'] is False and d['postFsRan'] is True" \
+    "post-fs-data.sh records ro.build.tags reset in status.json"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

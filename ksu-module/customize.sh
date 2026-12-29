@@ -47,12 +47,31 @@ else
     print_msg "- Preserved existing config: $CFG"
 fi
 
-for _data_file in "$DATA_DIR/targets.list" "$DATA_DIR/status.json"; do
-    if [ -f "$_data_file" ]; then
-        chmod 600 "$_data_file"
-        chown 0:0 "$_data_file" 2>/dev/null || true
+if [ -f "$DATA_DIR/targets.list" ]; then
+    chmod 600 "$DATA_DIR/targets.list"
+    chown 0:0 "$DATA_DIR/targets.list" 2>/dev/null || true
+fi
+
+read_version_code() {
+    _vc=""
+    if [ -f "$MODDIR/module.prop" ]; then
+        _vc="$(grep '^versionCode=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')"
     fi
-done
+    case "$_vc" in
+        ''|*[!0-9]*) printf '0' ;;
+        *) printf '%s' "$_vc" ;;
+    esac
+}
+
+# Reinstall/update clears any stale bootloop marker or safeMode latch.
+rm -f "$DATA_DIR/.booting"
+MOD_VC="$(read_version_code)"
+TMP_STATUS="$DATA_DIR/.status.json.tmp.$$"
+printf '{"moduleVersionCode":%s,"safeMode":false,"bootTime":0,"postFsRan":false,"serviceRan":false,"propsModified":[],"compatCleaned":false,"susfsDetected":false,"susfs4ksuActive":false,"susfsApplied":0,"trickySynced":0}\n' \
+    "$MOD_VC" > "$TMP_STATUS"
+chmod 600 "$TMP_STATUS"
+chown 0:0 "$TMP_STATUS" 2>/dev/null || true
+mv -f "$TMP_STATUS" "$DATA_DIR/status.json"
 
 for _script in post-fs-data.sh service.sh uninstall.sh; do
     if [ -f "$MODDIR/$_script" ]; then

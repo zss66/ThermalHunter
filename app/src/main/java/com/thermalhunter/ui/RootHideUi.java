@@ -117,6 +117,22 @@ final class RootHideUi {
         refreshDiag(sid);
     }
 
+    /** Invalidates pending callbacks and safely dismisses any open sheet on Activity destroy. */
+    void close() {
+        sessionId++;
+        sheetOpen = false;
+        busy = false;
+        Sheet s = sheet;
+        sheet = null;
+        content = null;
+        if (s != null) {
+            try {
+                s.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private boolean isStale(int sid) {
         return sid != sessionId || !sheetOpen || content == null || activity.isFinishing() || activity.isDestroyed();
     }

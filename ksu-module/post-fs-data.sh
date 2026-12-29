@@ -145,18 +145,6 @@ reset_if_ne() {
     fi
 }
 
-reset_if_match() {
-    _prop="$1"
-    _match="$2"
-    _want="$3"
-    _cur="$("$GETPROP" "$_prop" 2>/dev/null | tr -d '\r')"
-    if [ "$_cur" = "$_match" ]; then
-        if "$RESETPROP" -n "$_prop" "$_want" >/dev/null 2>&1; then
-            append_prop_json "$_prop"
-        fi
-    fi
-}
-
 if [ "$PROP_SPOOF" = "1" ]; then
     RESETPROP="$(resolve_resetprop)"
     GETPROP="$(resolve_getprop)"
@@ -167,7 +155,7 @@ if [ "$PROP_SPOOF" = "1" ]; then
         reset_if_ne "ro.boot.veritymode" "enforcing"
         reset_if_ne "ro.boot.warranty_bit" "0"
         reset_if_ne "ro.warranty_bit" "0"
-        reset_if_match "ro.build.tags" "test-keys" "release-keys"
+        reset_if_ne "ro.build.tags" "release-keys"
         _btype="$("$GETPROP" "ro.build.type" 2>/dev/null | tr -d '\r')"
         case "$_btype" in
             userdebug|eng)
