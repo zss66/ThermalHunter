@@ -639,4 +639,13 @@
     <string name="limits_active_net">Réseau bloqué</string>
     <string name="limits_active_net_partial">Réseau partiel</string>
     <string name="limits_pick_other">Choisir une autre application…</string>
+    <string name="tool_status_risk">Risque</string>
+    <string name="tool_status_warn">Alerte</string>
+    <string name="tool_status_ok">Normal</string>
+    <string name="tool_status_residue">Résidu</string>
+    <string name="tool_apps_n">%1$d apps</string>
+    <string name="tool_none">Aucune</string>
+    <string name="tool_none_limited">Aucune</string>
+    <string name="tool_refresh_active_sub">Maintenu tant que l’app est ouverte</string>
+    <string name="tool_float_sub">Afficher température et sources de chaleur en superposition</string>
 </resources>

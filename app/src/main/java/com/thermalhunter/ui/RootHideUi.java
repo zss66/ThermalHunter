@@ -56,6 +56,7 @@ final class RootHideUi {
     private JSONObject lastDiag;
     private JSONObject stateConfig;
     private String lastSummary;
+    private int[] lastSummaryCounts;
     private long lastSummaryAtMs;
 
     RootHideUi(MainActivity activity, Ui ui, Monitor mon, AppPicker picker, Runnable onSummaryChanged) {
@@ -64,6 +65,11 @@ final class RootHideUi {
         this.mon = mon;
         this.picker = picker;
         this.onSummaryChanged = onSummaryChanged;
+    }
+
+    /** Returns the latest {bad, warn, ok} diagnostic counts, or null if unavailable. */
+    int[] lastSummaryCounts() {
+        return lastSummaryCounts;
     }
 
     /** Lightweight summary refresh for the Tools tab card. */
@@ -75,12 +81,15 @@ final class RootHideUi {
         mon.call("HIDE_DIAG", r -> {
             if (activity.isFinishing() || activity.isDestroyed()) return;
             if (!r.optBoolean("ok")) {
+                lastSummaryCounts = null;
                 String err = r.optString("error", "");
                 cb.accept(err.isEmpty() ? L.s(R.string.need_root_tap) : err);
                 return;
             }
-            String s = formatSummary(r.optJSONObject("summary"));
+            JSONObject sum = r.optJSONObject("summary");
+            String s = formatSummary(sum);
             lastSummary = s;
+            lastSummaryCounts = extractSummaryCounts(sum);
             lastSummaryAtMs = android.os.SystemClock.elapsedRealtime();
             cb.accept(s);
         });
@@ -147,7 +156,9 @@ final class RootHideUi {
                 return;
             }
             lastDiag = r;
-            lastSummary = formatSummary(r.optJSONObject("summary"));
+            JSONObject sum = r.optJSONObject("summary");
+            lastSummary = formatSummary(sum);
+            lastSummaryCounts = extractSummaryCounts(sum);
             lastSummaryAtMs = android.os.SystemClock.elapsedRealtime();
             JSONObject cfg = r.optJSONObject("config");
             if (cfg != null) stateConfig = copyJson(cfg);
@@ -650,6 +661,11 @@ final class RootHideUi {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private static int[] extractSummaryCounts(JSONObject summary) {
+        if (summary == null) return null;
+        return new int[]{summary.optInt("bad"), summary.optInt("warn"), summary.optInt("ok")};
+    }
 
     private static String formatSummary(JSONObject summary) {
         if (summary == null) return L.s(R.string.hide_summary_loading);

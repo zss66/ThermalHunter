@@ -639,4 +639,13 @@
     <string name="limits_active_net">已禁聯網</string>
     <string name="limits_active_net_partial">部分禁網</string>
     <string name="limits_pick_other">選擇其他應用程式…</string>
+    <string name="tool_status_risk">風險</string>
+    <string name="tool_status_warn">提示</string>
+    <string name="tool_status_ok">正常</string>
+    <string name="tool_status_residue">有殘留</string>
+    <string name="tool_apps_n">%1$d 個應用</string>
+    <string name="tool_none">未選擇</string>
+    <string name="tool_none_limited">未限制</string>
+    <string name="tool_refresh_active_sub">App 執行期間保持</string>
+    <string name="tool_float_sub">在任意介面上方顯示溫度與熱源</string>
 </resources>

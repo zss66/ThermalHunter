@@ -639,4 +639,13 @@
     <string name="limits_active_net">通信遮断</string>
     <string name="limits_active_net_partial">一部遮断</string>
     <string name="limits_pick_other">別のアプリを選択…</string>
+    <string name="tool_status_risk">リスク</string>
+    <string name="tool_status_warn">注意</string>
+    <string name="tool_status_ok">正常</string>
+    <string name="tool_status_residue">残留あり</string>
+    <string name="tool_apps_n">%1$d 個</string>
+    <string name="tool_none">未選択</string>
+    <string name="tool_none_limited">制限なし</string>
+    <string name="tool_refresh_active_sub">アプリ実行中に維持</string>
+    <string name="tool_float_sub">任意の画面上に温度と発熱源を表示</string>
 </resources>

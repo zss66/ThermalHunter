@@ -113,6 +113,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private DrainPage drainPage;
     private LinearLayout settingsBody;
     private TextView toolHideDesc, toolVpnDesc, toolCompatDesc, toolShotDesc, toolLimitsDesc, toolFloatDesc, toolRefreshDesc;
+    private TextView toolHideVal, toolVpnVal, toolCompatVal, toolShotVal, toolLimitsVal, toolRefreshVal;
+    private Switch toolFloatSwitch;
+    private boolean syncingFloatSwitch;
     private final EntityAdapter adapter = new EntityAdapter();
     private final Runnable hideSnack = () -> snack.animate().alpha(0f).translationY(20f).setDuration(200)
             .withEndAction(() -> snack.setVisibility(View.GONE)).start();
@@ -608,70 +611,258 @@ public class MainActivity extends Activity implements Monitor.Listener {
         sv.setFillViewport(true);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = u.col();
-        col.setPadding(u.dp(16), u.dp(14), u.dp(16), u.dp(24));
-        col.addView(u.text(L.s(R.string.page_tools), 24, u.fg, true));
-        col.addView(u.text(L.s(R.string.tools_sub), 12, u.dim, false), Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        col.setPadding(u.dp(16), u.dp(10), u.dp(16), u.dp(20));
+        col.addView(u.text(L.s(R.string.page_tools), 22, u.fg, true));
+        TextView sub = u.text(L.s(R.string.tools_sub), 11, u.dim, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(sub, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
 
-        col.addView(u.sectionTitle(L.s(R.string.sec_app_compat)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
-        toolHideDesc = u.text(L.s(R.string.hide_summary_loading), 12, u.dim, false);
-        col.addView(menuCard(R.drawable.ic_shield, u.accent, L.s(R.string.hide_title), toolHideDesc, () -> rootHideUi.open()),
-                Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
-        toolVpnDesc = u.text(vpnHideSummary(), 12, u.dim, false);
-        col.addView(menuCard(R.drawable.ic_vpn, u.good, L.s(R.string.vpn_hide), toolVpnDesc, this::openVpnHidePicker),
-                Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
-        toolCompatDesc = u.text(L.s(R.string.compat_checking), 12, u.dim, false);
-        col.addView(menuCard(R.drawable.ic_compat, 0xFFF59E0B, L.s(R.string.compat_title), toolCompatDesc, this::openCompatSheet),
-                Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
-        toolShotDesc = u.text(shotSummary(), 12, u.dim, false);
-        col.addView(menuCard(R.drawable.ic_shot, 0xFF10B981, L.s(R.string.shot_title), toolShotDesc, this::openShotPicker),
-                Ui.lp(-1, -2, 0, 0, 0, 0));
+        // 应用兼容（分组单卡 + 内缩分隔线 + 右侧语义状态值）
+        col.addView(u.sectionTitle(L.s(R.string.sec_app_compat)), Ui.lp(-1, -2, 0, u.dp(14), 0, u.dp(6)));
+        toolHideDesc = toolSubText(L.s(R.string.hide_summary_loading));
+        toolHideVal = toolValText();
+        toolVpnDesc = toolSubText("");
+        toolVpnVal = toolValText();
+        toolCompatDesc = toolSubText(L.s(R.string.compat_checking));
+        toolCompatVal = toolValText();
+        toolShotDesc = toolSubText("");
+        toolShotVal = toolValText();
+        col.addView(toolGroupCard(
+                toolRow(R.drawable.ic_shield, L.s(R.string.hide_title), toolHideDesc, toolHideVal, () -> rootHideUi.open()),
+                toolRow(R.drawable.ic_vpn, L.s(R.string.vpn_hide), toolVpnDesc, toolVpnVal, this::openVpnHidePicker),
+                toolRow(R.drawable.ic_compat, L.s(R.string.compat_title), toolCompatDesc, toolCompatVal, this::openCompatSheet),
+                toolRow(R.drawable.ic_shot, L.s(R.string.shot_title), toolShotDesc, toolShotVal, this::openShotPicker)
+        ));
 
-        col.addView(u.sectionTitle(L.s(R.string.page_drain)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
-        toolLimitsDesc = u.text(L.s(R.string.limits_tool_desc), 12, u.dim, false);
-        col.addView(menuCard(R.drawable.ic_battery, u.accent, L.s(R.string.limits_title),
-                toolLimitsDesc, this::openAppLimitsOverview));
+        // 耗电
+        col.addView(u.sectionTitle(L.s(R.string.page_drain)), Ui.lp(-1, -2, 0, u.dp(14), 0, u.dp(6)));
+        toolLimitsDesc = toolSubText(L.s(R.string.limits_tool_desc));
+        toolLimitsVal = toolValText();
+        col.addView(toolGroupCard(
+                toolRow(R.drawable.ic_battery, L.s(R.string.limits_title), toolLimitsDesc, toolLimitsVal, this::openAppLimitsOverview)
+        ));
 
-        col.addView(u.sectionTitle(L.s(R.string.sec_display)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
-        toolRefreshDesc = u.text(refreshSummary(), 12, u.dim, false);
-        col.addView(menuCard(R.drawable.ic_refresh, 0xFF8B5CF6, L.s(R.string.refresh_title), toolRefreshDesc, this::openRefreshSheet),
-                Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
-        toolFloatDesc = u.text("", 12, u.dim, false);
-        col.addView(menuCard(R.drawable.ic_float, 0xFF0EA5E9, L.s(R.string.float_channel), toolFloatDesc, this::toggleFloat),
-                Ui.lp(-1, -2, 0, 0, 0, 0));
+        // 显示（刷新率带右侧数值 + 悬浮窗直切开关）
+        col.addView(u.sectionTitle(L.s(R.string.sec_display)), Ui.lp(-1, -2, 0, u.dp(14), 0, u.dp(6)));
+        toolRefreshDesc = toolSubText("");
+        toolRefreshVal = toolValText();
+        toolFloatDesc = toolSubText(L.s(R.string.tool_float_sub));
+        toolFloatSwitch = new Switch(this);
+        toolFloatSwitch.setOnCheckedChangeListener((b, on) -> {
+            if (syncingFloatSwitch) return;
+            if (on != FloatService.isRunning()) {
+                toggleFloat();
+                if (on && !Settings.canDrawOverlays(this)) {
+                    syncFloatSwitch(false);
+                }
+            }
+        });
+        col.addView(toolGroupCard(
+                toolRow(R.drawable.ic_refresh, L.s(R.string.refresh_title), toolRefreshDesc, toolRefreshVal, this::openRefreshSheet),
+                toolSwitchRow(R.drawable.ic_float, L.s(R.string.float_channel), toolFloatDesc, toolFloatSwitch)
+        ));
+
+        updateVpnTool();
+        updateShotTool();
+        updateRefreshTool();
+        updateLimitsTool(0);
 
         sv.addView(col, new ViewGroup.LayoutParams(-1, -2));
         return sv;
     }
 
     private void refreshToolDescs() {
-        toolVpnDesc.setText(vpnHideSummary());
-        toolShotDesc.setText(shotSummary());
-        toolRefreshDesc.setText(refreshSummary());
+        updateVpnTool();
+        updateShotTool();
+        updateRefreshTool();
         updateFloatBtn();
         if (rootHideUi != null && toolHideDesc != null) {
             rootHideUi.querySummary(s -> {
-                if (!isFinishing() && !isDestroyed() && toolHideDesc != null) toolHideDesc.setText(s);
+                if (!isFinishing() && !isDestroyed() && toolHideDesc != null) {
+                    updateHideTool(s, rootHideUi.lastSummaryCounts());
+                }
             });
         }
         CompatFix.query((ok, msg, st) -> {
             if (isFinishing() || isDestroyed()) return;
-            toolCompatDesc.setText(ok ? compatDesc(st) : L.s(R.string.need_root_tap));
+            updateCompatTool(ok, st);
         });
         mon.call("APP_LIMITS_LIST", r -> {
             if (isFinishing() || isDestroyed() || toolLimitsDesc == null) return;
             if (!r.optBoolean("ok")) {
-                toolLimitsDesc.setText(L.s(R.string.limits_tool_desc));
+                updateLimitsTool(0);
                 return;
             }
             JSONArray items = r.optJSONArray("items");
-            int n = items == null ? 0 : items.length();
-            toolLimitsDesc.setText(n > 0 ? L.s(R.string.limits_active_sec, n) : L.s(R.string.limits_tool_desc));
+            updateLimitsTool(items == null ? 0 : items.length());
         });
     }
 
-    private String refreshSummary() {
+    private TextView toolSubText(String s) {
+        TextView tv = u.text(s, 12, u.dim, false);
+        tv.setLineSpacing(u.dp(1), 1f);
+        tv.setMaxLines(2);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setVisibility(s == null || s.isEmpty() ? View.GONE : View.VISIBLE);
+        return tv;
+    }
+
+    private TextView toolValText() {
+        TextView tv = u.text("", 13, u.dim, false);
+        tv.setSingleLine(true);
+        tv.setFontFeatureSettings("tnum");
+        tv.setVisibility(View.GONE);
+        return tv;
+    }
+
+    private static void setToolSub(TextView tv, String s, int color) {
+        if (tv == null) return;
+        String safe = s == null ? "" : s;
+        setTextIfChanged(tv, safe);
+        tv.setTextColor(color);
+        setVis(tv, safe.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private static void setToolVal(TextView tv, String s, int color, boolean bold) {
+        if (tv == null) return;
+        String safe = s == null ? "" : s;
+        setTextIfChanged(tv, safe);
+        tv.setTextColor(color);
+        tv.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        setVis(tv, safe.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void updateHideTool(String summary, int[] counts) {
+        setToolSub(toolHideDesc, summary, u.dim);
+        if (counts == null) {
+            setToolVal(toolHideVal, "", u.dim, false);
+        } else if (counts[0] > 0) {
+            setToolVal(toolHideVal, L.s(R.string.tool_status_risk), u.bad, true);
+        } else if (counts[1] > 0) {
+            setToolVal(toolHideVal, L.s(R.string.tool_status_warn), u.warn, true);
+        } else if (counts[2] > 0) {
+            setToolVal(toolHideVal, L.s(R.string.tool_status_ok), u.good, true);
+        } else {
+            setToolVal(toolHideVal, "", u.dim, false);
+        }
+    }
+
+    private void updateVpnTool() {
+        int n = vpnHidePkgs().size();
+        setToolSub(toolVpnDesc, "", u.dim);
+        if (n > 0) setToolVal(toolVpnVal, L.s(R.string.tool_apps_n, n), u.accent, true);
+        else setToolVal(toolVpnVal, L.s(R.string.tool_none), u.dim, false);
+    }
+
+    private void updateShotTool() {
+        int n = shotPkgs().size();
+        setToolSub(toolShotDesc, "", u.dim);
+        if (n > 0) setToolVal(toolShotVal, L.s(R.string.tool_apps_n, n), u.accent, true);
+        else setToolVal(toolShotVal, L.s(R.string.tool_none), u.dim, false);
+    }
+
+    private void updateCompatTool(boolean ok, CompatFix.Status st) {
+        if (!ok) {
+            setToolSub(toolCompatDesc, L.s(R.string.need_root_tap), u.dim);
+            setToolVal(toolCompatVal, "", u.dim, false);
+            return;
+        }
+        if (st != null && st.active) {
+            setToolSub(toolCompatDesc, L.s(R.string.compat_desc_on), u.dim);
+            setToolVal(toolCompatVal, L.s(R.string.compat_on), u.warn, true);
+        } else if (st != null && st.residueExists) {
+            setToolSub(toolCompatDesc, L.s(R.string.compat_desc_residue), u.warn);
+            setToolVal(toolCompatVal, L.s(R.string.tool_status_residue), u.warn, true);
+        } else {
+            setToolSub(toolCompatDesc, "", u.dim);
+            setToolVal(toolCompatVal, L.s(R.string.compat_off), u.dim, false);
+        }
+    }
+
+    private void updateLimitsTool(int n) {
+        setToolSub(toolLimitsDesc, L.s(R.string.limits_tool_desc), u.dim);
+        if (n > 0) setToolVal(toolLimitsVal, L.s(R.string.tool_apps_n, n), u.accent, true);
+        else setToolVal(toolLimitsVal, L.s(R.string.tool_none_limited), u.dim, false);
+    }
+
+    private void updateRefreshTool() {
         int fps = prefs.getInt("lock_fps", 0);
-        return fps > 0 ? L.s(R.string.refresh_locked_sum, fps) : L.s(R.string.refresh_auto_sum);
+        if (fps > 0) {
+            setToolSub(toolRefreshDesc, L.s(R.string.tool_refresh_active_sub), u.dim);
+            setToolVal(toolRefreshVal, fps + " Hz", u.accent, true);
+        } else {
+            setToolSub(toolRefreshDesc, L.s(R.string.refresh_auto_sum), u.dim);
+            setToolVal(toolRefreshVal, L.s(R.string.mode_auto), u.dim, false);
+        }
+    }
+
+    private void syncFloatSwitch(boolean on) {
+        if (toolFloatSwitch == null) return;
+        syncingFloatSwitch = true;
+        toolFloatSwitch.setChecked(on);
+        syncingFloatSwitch = false;
+    }
+
+    /** 工具页分组卡片：同一分类的工具收进单张扁平卡，行间以 1dp 内缩分隔线区隔。 */
+    private LinearLayout toolGroupCard(View... rows) {
+        LinearLayout card = u.col();
+        card.setBackground(u.card(u.dp(16)));
+        card.setClipToOutline(true);
+        for (int i = 0; i < rows.length; i++) {
+            if (i > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(u.stroke);
+                card.addView(div, Ui.lp(-1, u.dp(1), u.dp(46), 0, u.dp(12), 0));
+            }
+            card.addView(rows[i], new LinearLayout.LayoutParams(-1, -2));
+        }
+        return card;
+    }
+
+    /** 工具页标准入口行：左侧单色图标 + 标题/可选说明 + 右侧实时状态值 + 右箭头。 */
+    private View toolRow(int icon, String title, TextView desc, TextView val, Runnable onClick) {
+        LinearLayout r = u.row();
+        r.setMinimumHeight(u.dp(52));
+        r.setPadding(u.dp(14), u.dp(12), u.dp(12), u.dp(12));
+        r.setBackground(rippleMask(0));
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(icon);
+        iv.setColorFilter(u.dim);
+        r.addView(iv, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
+        LinearLayout c = u.col();
+        TextView tv = u.text(title, 15, u.fg, true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(tv);
+        c.addView(desc, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        r.addView(c, Ui.weight(1));
+        r.addView(val, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+        r.addView(u.text("›", 18, u.dim, false), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+        r.setOnClickListener(v -> onClick.run());
+        return r;
+    }
+
+    /** 工具页直切开关行：左侧单色图标 + 标题/说明 + 原生 Switch，点击整行同步切换。 */
+    private View toolSwitchRow(int icon, String title, TextView desc, Switch sw) {
+        LinearLayout r = u.row();
+        r.setMinimumHeight(u.dp(52));
+        r.setPadding(u.dp(14), u.dp(11), u.dp(12), u.dp(11));
+        r.setBackground(rippleMask(0));
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(icon);
+        iv.setColorFilter(u.dim);
+        r.addView(iv, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
+        LinearLayout c = u.col();
+        TextView tv = u.text(title, 15, u.fg, true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(tv);
+        c.addView(desc, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        r.addView(c, Ui.weight(1));
+        r.addView(sw, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+        r.setOnClickListener(v -> sw.toggle());
+        return r;
     }
 
     /** 菜单卡片：左侧彩色图标 + 标题 + 描述 + 右箭头。desc 由调用方传入以便动态更新。 */
@@ -1725,7 +1916,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
     private void applyRefresh(int fps) {
         prefs.edit().putInt("lock_fps", fps).apply(); // 记住选择，App 运行时自动保持
-        toolRefreshDesc.setText(refreshSummary());
+        updateRefreshTool();
         mon.call("REFRESH_SET " + fps, r ->
                 snack(r.optBoolean("ok") ? r.optString("msg") : (r.has("error") ? r.optString("error") : L.s(R.string.set_failed)),
                         r.optBoolean("ok")));
@@ -1740,7 +1931,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
             snack.setVisibility(View.GONE);
             if (!ok || st == null) {
                 snack(msg, false);
-                toolCompatDesc.setText(L.s(R.string.need_root_tap));
+                updateCompatTool(false, null);
                 return;
             }
             Sheet s = new Sheet(this, u).title(L.s(R.string.compat_title),
@@ -1767,20 +1958,12 @@ public class MainActivity extends Activity implements Monitor.Listener {
         });
     }
 
-    private String compatDesc(CompatFix.Status st) {
-        if (st != null && !st.active && st.residueExists) {
-            return L.s(R.string.compat_desc_residue);
-        }
-        return CompatFix.desc(st);
-    }
-
     private void runCompat(boolean enable) {
         snack(L.s(enable ? R.string.enabling : R.string.restoring), true);
         CompatFix.set(enable, (ok, msg, st) -> {
             if (isFinishing() || isDestroyed()) return;
             snack(msg, ok);
-            if (st != null) toolCompatDesc.setText(compatDesc(st));
-            else toolCompatDesc.setText(ok ? CompatFix.desc(null) : L.s(R.string.need_root_tap));
+            updateCompatTool(ok || st != null, st);
         });
     }
 
@@ -1830,11 +2013,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return new java.util.HashSet<>(hidePrefs().getStringSet("vpn_pkgs", java.util.Collections.emptySet()));
     }
 
-    private String vpnHideSummary() {
-        int n = vpnHidePkgs().size();
-        return n == 0 ? L.s(R.string.none_selected) : L.s(R.string.vpn_enabled_n, n);
-    }
-
     int mergeVpnHidePkgs(java.util.Set<String> pkgs, Runnable onDone) {
         if (pkgs == null || pkgs.isEmpty()) {
             if (onDone != null) ui.post(onDone);
@@ -1845,7 +2023,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         cur.addAll(pkgs);
         hidePrefs().edit().putStringSet("vpn_pkgs", cur).commit();
         syncVpnHideConfig(onDone);
-        if (toolVpnDesc != null) toolVpnDesc.setText(vpnHideSummary());
+        updateVpnTool();
         return cur.size() - before;
     }
 
@@ -1854,7 +2032,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 vpnHidePkgs(), working -> {
                     hidePrefs().edit().putStringSet("vpn_pkgs", working).commit();
                     syncVpnHideConfig();
-                    toolVpnDesc.setText(vpnHideSummary());
+                    updateVpnTool();
                     snack(working.isEmpty() ? L.s(R.string.vpn_cleared) : L.s(R.string.vpn_saved, working.size()), true);
                 });
     }
@@ -1906,9 +2084,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
             if (isFinishing() || isDestroyed()) return;
             JSONArray items = r.optBoolean("ok") ? r.optJSONArray("items") : null;
             int n = items == null ? 0 : items.length();
-            if (toolLimitsDesc != null) {
-                toolLimitsDesc.setText(n > 0 ? L.s(R.string.limits_active_sec, n) : L.s(R.string.limits_tool_desc));
-            }
+            updateLimitsTool(n);
             if (n == 0) {
                 openAppLimitsPicker();
                 return;
@@ -2008,17 +2184,12 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return new java.util.HashSet<>(shotPrefs().getStringSet("pkgs", java.util.Collections.emptySet()));
     }
 
-    private String shotSummary() {
-        int n = shotPkgs().size();
-        return n == 0 ? L.s(R.string.none_selected) : L.s(R.string.shot_enabled_n, n);
-    }
-
     private void openShotPicker() {
         openAppPicker(L.s(R.string.shot_title), L.s(R.string.shot_sub), L.s(R.string.shot_note),
                 shotPkgs(), working -> {
                     shotPrefs().edit().putStringSet("pkgs", working).commit();
                     syncScreenshotConfig();
-                    toolShotDesc.setText(shotSummary());
+                    updateShotTool();
                     snack(working.isEmpty() ? L.s(R.string.shot_cleared) : L.s(R.string.shot_saved, working.size()), true);
                 });
     }
@@ -2057,7 +2228,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
         boolean on = FloatService.isRunning();
         floatBtn.setColorFilter(on ? Color.WHITE : u.fg);
         floatBtn.setBackground(u.ripple(on ? Ui.round(u.accent, u.dp(21)) : u.card(u.dp(21))));
-        if (toolFloatDesc != null) toolFloatDesc.setText(L.s(on ? R.string.float_on_desc : R.string.float_off_desc));
+        setToolSub(toolFloatDesc, L.s(R.string.tool_float_sub), u.dim);
+        syncFloatSwitch(on);
     }
 
     // ------------------------------------------------------------------ 列表

@@ -639,4 +639,13 @@
     <string name="limits_active_net">Net blocked</string>
     <string name="limits_active_net_partial">Net partial</string>
     <string name="limits_pick_other">Choose another app…</string>
+    <string name="tool_status_risk">Risk</string>
+    <string name="tool_status_warn">Notice</string>
+    <string name="tool_status_ok">Normal</string>
+    <string name="tool_status_residue">Residue</string>
+    <string name="tool_apps_n">%1$d apps</string>
+    <string name="tool_none">None</string>
+    <string name="tool_none_limited">None</string>
+    <string name="tool_refresh_active_sub">Held while app is running</string>
+    <string name="tool_float_sub">Show temperature and heat sources over any screen</string>
 </resources>

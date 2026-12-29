@@ -639,4 +639,13 @@
     <string name="limits_active_net">네트워크 차단</string>
     <string name="limits_active_net_partial">일부 차단</string>
     <string name="limits_pick_other">다른 앱 선택…</string>
+    <string name="tool_status_risk">위험</string>
+    <string name="tool_status_warn">주의</string>
+    <string name="tool_status_ok">정상</string>
+    <string name="tool_status_residue">잔여 파일</string>
+    <string name="tool_apps_n">%1$d개 앱</string>
+    <string name="tool_none">미선택</string>
+    <string name="tool_none_limited">제한 없음</string>
+    <string name="tool_refresh_active_sub">앱 실행 중 유지</string>
+    <string name="tool_float_sub">모든 화면 위에 온도와 발열원 표시</string>
 </resources>
