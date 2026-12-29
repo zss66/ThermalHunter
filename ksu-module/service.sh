@@ -154,24 +154,41 @@ case "$BOOT_WAIT_MAX" in
     ''|*[!0-9]*) BOOT_WAIT_MAX=120 ;;
 esac
 
+# Skip immediately if disabled (e.g., circuit breaker tripped in post-fs-data.sh).
+if [ -f "$MODDIR/disable" ]; then
+    exit 0
+fi
+
 GETPROP="$(resolve_getprop)"
+boot_completed=0
 if [ -n "$GETPROP" ]; then
     waited=0
     while :; do
         bc="$("$GETPROP" sys.boot_completed 2>/dev/null | tr -d '\r')"
-        [ "$bc" = "1" ] && break
+        if [ "$bc" = "1" ]; then
+            boot_completed=1
+            break
+        fi
         [ "$waited" -ge "$BOOT_WAIT_MAX" ] && break
         sleep 1
         waited=$((waited + 1))
     done
 fi
 
-# Boot completed (or wait cap reached): disarm bootloop circuit breaker.
-rm -f "$BOOT_MARKER"
+# Never disarm the circuit breaker or run post-boot actions if boot did not complete.
+if [ "$boot_completed" != "1" ]; then
+    exit 0
+fi
 
 # Preserve fields recorded by post-fs-data.sh.
 MOD_VC="$(json_int moduleVersionCode "$(read_version_code)")"
 SAFE_MODE="$(json_bool safeMode false)"
+if [ "$SAFE_MODE" = "true" ]; then
+    exit 0
+fi
+
+# Boot completed and not in safe mode: disarm bootloop circuit breaker.
+rm -f "$BOOT_MARKER"
 BOOT_TIME="$(json_int bootTime "$(date +%s 2>/dev/null | tr -d '\r')")"
 case "$BOOT_TIME" in
     ''|*[!0-9]*) BOOT_TIME=0 ;;

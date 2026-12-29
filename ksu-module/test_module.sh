@@ -389,5 +389,123 @@ printf '{}\n' > "$S6/data_new/status.json"
 DATA_DIR="$S6/data_new" sh "$S6/mod/uninstall.sh"
 assert_file_missing "$S6/data_new" "uninstall.sh removes DATA_DIR cleanly"
 
+printf '\n=== 7. BOOT_WAIT_MAX timeout preserves .booting and skips post-boot actions ===\n'
+S7="$TMP_ROOT/case7"
+mkdir -p "$S7/data" "$S7/tricky" "$S7/modules" "$S7/sys_th" "$S7/bin"
+make_module_copy "$S7/mod"
+: > "$S7/data/.booting"
+cat > "$S7/data/config.conf" <<'EOF'
+PROP_SPOOF=1
+SPOOF_DEBUG_PROPS=0
+CLEAN_COMPAT_RESIDUE=1
+SUSFS_AUTO=1
+TRICKY_SYNC=1
+EOF
+printf 'com.icbc\n' > "$S7/data/targets.list"
+printf '{"moduleVersionCode":22,"safeMode":false,"bootTime":100,"postFsRan":true,"serviceRan":false,"propsModified":[],"compatCleaned":false,"susfsDetected":false,"susfs4ksuActive":false,"susfsApplied":0,"trickySynced":0}\n' > "$S7/data/status.json"
+chmod 700 "$S7/data"
+chmod 600 "$S7/data/config.conf" "$S7/data/targets.list" "$S7/data/status.json"
+cat > "$S7/bin/getprop" <<'EOF'
+#!/bin/sh
+case "$1" in
+    sys.boot_completed) printf '0\n' ;;
+    *) printf '\n' ;;
+esac
+EOF
+chmod 755 "$S7/bin/getprop"
+cat > "$S7/bin/ksu_susfs" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$S7/susfs.log"
+exit 0
+EOF
+chmod 755 "$S7/bin/ksu_susfs"
+: > "$S7/susfs.log"
+
+DATA_DIR="$S7/data" MODDIR="$S7/mod" COMPAT_FILE="$S7/compat_enforce" \
+TRICKY_DIR="$S7/tricky" MODULES_ROOT="$S7/modules" SYS_TH_DIR="$S7/sys_th" \
+BOOT_WAIT_MAX=1 GETPROP_BIN="$S7/bin/getprop" SUSFS_BIN="$S7/bin/ksu_susfs" \
+sh "$S7/mod/service.sh"
+
+assert_file_exists "$S7/data/.booting" "timeout leaves .booting intact"
+assert_file_missing "$S7/tricky/target.txt" "timeout skips TrickyStore target.txt sync"
+if [ ! -s "$S7/susfs.log" ]; then
+    pass "timeout skips ksu_susfs"
+else
+    fail "timeout unexpectedly called ksu_susfs: $(cat "$S7/susfs.log")"
+fi
+assert_json "$S7/data/status.json" "d['serviceRan'] is False and d['safeMode'] is False" "timeout leaves status.json untouched"
+
+printf '\n=== 8. service.sh skips when \$MODDIR/disable or safeMode=true ===\n'
+S8A="$TMP_ROOT/case8a"
+mkdir -p "$S8A/data" "$S8A/tricky" "$S8A/modules" "$S8A/sys_th" "$S8A/bin"
+make_module_copy "$S8A/mod"
+: > "$S8A/mod/disable"
+: > "$S8A/data/.booting"
+cat > "$S8A/data/config.conf" <<'EOF'
+SUSFS_AUTO=1
+TRICKY_SYNC=1
+EOF
+printf 'com.icbc\n' > "$S8A/data/targets.list"
+printf '{"moduleVersionCode":22,"safeMode":false,"bootTime":100,"postFsRan":true,"serviceRan":false,"propsModified":[],"compatCleaned":false,"susfsDetected":false,"susfs4ksuActive":false,"susfsApplied":0,"trickySynced":0}\n' > "$S8A/data/status.json"
+chmod 700 "$S8A/data"
+chmod 600 "$S8A/data/config.conf" "$S8A/data/targets.list" "$S8A/data/status.json"
+make_mock_getprop "$S8A/bin/getprop"
+cat > "$S8A/bin/ksu_susfs" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$S8A/susfs.log"
+exit 0
+EOF
+chmod 755 "$S8A/bin/ksu_susfs"
+: > "$S8A/susfs.log"
+
+DATA_DIR="$S8A/data" MODDIR="$S8A/mod" COMPAT_FILE="$S8A/compat_enforce" \
+TRICKY_DIR="$S8A/tricky" MODULES_ROOT="$S8A/modules" SYS_TH_DIR="$S8A/sys_th" \
+BOOT_WAIT_MAX=2 GETPROP_BIN="$S8A/bin/getprop" SUSFS_BIN="$S8A/bin/ksu_susfs" \
+sh "$S8A/mod/service.sh"
+
+assert_file_exists "$S8A/data/.booting" "disable flag leaves .booting intact"
+assert_file_missing "$S8A/tricky/target.txt" "disable flag skips TrickyStore sync"
+if [ ! -s "$S8A/susfs.log" ]; then
+    pass "disable flag skips ksu_susfs"
+else
+    fail "disable flag unexpectedly called ksu_susfs: $(cat "$S8A/susfs.log")"
+fi
+assert_json "$S8A/data/status.json" "d['serviceRan'] is False" "disable flag leaves status.json untouched"
+
+S8B="$TMP_ROOT/case8b"
+mkdir -p "$S8B/data" "$S8B/tricky" "$S8B/modules" "$S8B/sys_th" "$S8B/bin"
+make_module_copy "$S8B/mod"
+: > "$S8B/data/.booting"
+cat > "$S8B/data/config.conf" <<'EOF'
+SUSFS_AUTO=1
+TRICKY_SYNC=1
+EOF
+printf 'com.icbc\n' > "$S8B/data/targets.list"
+printf '{"moduleVersionCode":22,"safeMode":true,"bootTime":100,"postFsRan":false,"serviceRan":false,"propsModified":[],"compatCleaned":false,"susfsDetected":false,"susfs4ksuActive":false,"susfsApplied":0,"trickySynced":0}\n' > "$S8B/data/status.json"
+chmod 700 "$S8B/data"
+chmod 600 "$S8B/data/config.conf" "$S8B/data/targets.list" "$S8B/data/status.json"
+make_mock_getprop "$S8B/bin/getprop"
+cat > "$S8B/bin/ksu_susfs" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$S8B/susfs.log"
+exit 0
+EOF
+chmod 755 "$S8B/bin/ksu_susfs"
+: > "$S8B/susfs.log"
+
+DATA_DIR="$S8B/data" MODDIR="$S8B/mod" COMPAT_FILE="$S8B/compat_enforce" \
+TRICKY_DIR="$S8B/tricky" MODULES_ROOT="$S8B/modules" SYS_TH_DIR="$S8B/sys_th" \
+BOOT_WAIT_MAX=2 GETPROP_BIN="$S8B/bin/getprop" SUSFS_BIN="$S8B/bin/ksu_susfs" \
+sh "$S8B/mod/service.sh"
+
+assert_file_exists "$S8B/data/.booting" "safeMode=true leaves .booting intact"
+assert_file_missing "$S8B/tricky/target.txt" "safeMode=true skips TrickyStore sync"
+if [ ! -s "$S8B/susfs.log" ]; then
+    pass "safeMode=true skips ksu_susfs"
+else
+    fail "safeMode=true unexpectedly called ksu_susfs: $(cat "$S8B/susfs.log")"
+fi
+assert_json "$S8B/data/status.json" "d['safeMode'] is True and d['serviceRan'] is False" "safeMode=true leaves status.json untouched"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
