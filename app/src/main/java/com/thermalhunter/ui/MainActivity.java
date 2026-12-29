@@ -71,20 +71,22 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private boolean pendingFloat;
     private String connMode = "";
 
-    private TextView headDevice, headKernel, modeChip, banner, emptyText, loadSummary, snack;
-    private TextView heroLabel, heroTemp, heroTempSub, heroPowerLabel, heroPower, heroPowerSub;
+    private TextView headDevice, modeChip, banner, emptyText, loadSummary, snack;
+    private TextView heroLabel, heroTemp, heroTempSub, heroPowerLabel, heroPower, heroPowerSub, heroPeak;
+    private View heroHeatDot;
+    private TempSparkline heroSparkline;
     private LinearLayout hero, clusterRow;
     private ImageView floatBtn;
     private TextView profStatus;
     private final int[] tabCounts = new int[TABS.length];
     // 只在状态变化时重设背景，避免每次刷新都重绘
-    private int[] lastGrad;
     private int lastCleanState = -1;
     private final TextView[] tabViews = new TextView[TABS.length];
+    private final View[] tabIndicators = new View[TABS.length];
     private ListView list;
     // 监控页的异常 / 清理卡片
     private LinearLayout cleanCard;
-    private ImageView cleanIcon;
+    private View cleanDot;
     private TextView cleanTitle, cleanSub, cleanAction;
     // 底部导航与各页
     private final View[] pages = new View[PAGE_NAMES.length];
@@ -316,127 +318,185 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private View buildMonitorPage() {
         // 头部（随列表一起滚动）
         LinearLayout header = u.col();
-        header.setPadding(u.dp(16), u.dp(14), u.dp(16), u.dp(6));
+        header.setPadding(u.dp(16), u.dp(10), u.dp(16), u.dp(4));
 
-        // 顶栏：标题 / 设备 / 模式标签 / 悬浮窗
+        // 顶栏：紧凑单副标题行 + 悬浮窗入口
         LinearLayout top = u.row();
         LinearLayout titleCol = u.col();
         LinearLayout titleRow = u.row();
-        titleRow.addView(u.text(L.s(R.string.app_name), 24, u.fg, true));
+        titleRow.addView(u.text(L.s(R.string.app_name), 22, u.fg, true));
         modeChip = u.chip("", u.dim);
-        titleRow.addView(modeChip, Ui.lp(-2, -2, u.dp(10), 0, 0, 0));
+        titleRow.addView(modeChip, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
         titleCol.addView(titleRow);
-        headDevice = u.text(L.s(R.string.connecting), 12, u.dim, false);
+        headDevice = u.text(L.s(R.string.connecting), 11, u.dim, false);
         headDevice.setSingleLine(true);
         headDevice.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(headDevice, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
-        headKernel = u.text("", 11, u.dim, false);
-        headKernel.setSingleLine(true);
-        headKernel.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        titleCol.addView(headKernel);
         top.addView(titleCol, Ui.weight(1));
         floatBtn = u.iconButton(R.drawable.ic_float, L.s(R.string.float_channel), v -> toggleFloat());
         top.addView(floatBtn, Ui.lp(u.dp(42), u.dp(42), u.dp(8), 0, 0, 0));
         header.addView(top);
         chip("");
 
-        // 温度 / 功耗卡片
-        hero = u.row();
-        hero.setPadding(u.dp(18), u.dp(16), u.dp(18), u.dp(18));
-        hero.setBackground(Ui.gradient(Ui.GRAD_NONE, u.dp(24)));
-        hero.setElevation(u.dp(2));
+        // 统一遥测摘要卡：扁平中性底色（仅温度数字与状态点着色），合并温度/功耗 + 实时负载/CPU 各簇
+        hero = u.col();
+        hero.setBackground(u.card(u.dp(18)));
+
+        // 上半区：温度 + 实时微曲线 | 放电功耗 + 详情箭头（可点击进 61 温区明细）
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setGravity(Gravity.TOP);
+        heroTop.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(11));
+        heroTop.setBackground(rippleMask(18));
+        heroTop.setOnClickListener(v -> showThermalSheet());
+
         LinearLayout hl = u.col();
-        heroLabel = u.text(L.s(R.string.temp_soc), 12, 0xDDFFFFFF, false);
-        heroTemp = u.text("--", 40, Color.WHITE, true);
+        LinearLayout hLabelRow = u.row();
+        heroHeatDot = new View(this);
+        GradientDrawable hdd = new GradientDrawable();
+        hdd.setShape(GradientDrawable.OVAL);
+        hdd.setColor(u.dim);
+        heroHeatDot.setBackground(hdd);
+        hLabelRow.addView(heroHeatDot, Ui.lp(u.dp(6), u.dp(6), 0, 0, u.dp(6), 0));
+        heroLabel = u.text(L.s(R.string.temp_soc), 12, u.dim, false);
+        hLabelRow.addView(heroLabel);
+        heroPeak = u.text("", 11, u.dim, false);
+        heroPeak.setFontFeatureSettings("tnum");
+        heroPeak.setVisibility(View.GONE);
+        hLabelRow.addView(heroPeak, Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+        hl.addView(hLabelRow);
+
+        LinearLayout tempValRow = u.row();
+        heroTemp = u.text("--", 32, u.fg, true);
         heroTemp.setFontFeatureSettings("tnum");
-        heroTempSub = u.text("", 12, 0xDDFFFFFF, false);
-        hl.addView(heroLabel);
-        hl.addView(heroTemp);
-        hl.addView(heroTempSub);
-        hero.addView(hl, Ui.weight(1));
+        tempValRow.addView(heroTemp);
+        heroSparkline = new TempSparkline(this);
+        heroSparkline.setVisibility(View.GONE);
+        tempValRow.addView(heroSparkline, Ui.lp(u.dp(56), u.dp(22), u.dp(10), 0, 0, 0));
+        hl.addView(tempValRow, Ui.lp(-1, -2, 0, u.dp(1), 0, 0));
+
+        heroTempSub = u.text("", 12, u.dim, false);
+        heroTempSub.setFontFeatureSettings("tnum");
+        heroTempSub.setSingleLine(true);
+        heroTempSub.setEllipsize(TextUtils.TruncateAt.END);
+        hl.addView(heroTempSub, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        heroTop.addView(hl, Ui.weight(1));
+
+        View vDiv = new View(this);
+        vDiv.setBackgroundColor(u.stroke);
+        LinearLayout.LayoutParams vDivLp = Ui.lp(u.dp(1), u.dp(54), u.dp(10), u.dp(6), u.dp(12), 0);
+        heroTop.addView(vDiv, vDivLp);
+
         LinearLayout hr = u.col();
         hr.setGravity(Gravity.END);
-        heroPowerLabel = u.text(L.s(R.string.power_discharge), 12, 0xDDFFFFFF, false);
-        heroPower = u.text("--", 26, Color.WHITE, true);
+        LinearLayout pLabelRow = u.row();
+        pLabelRow.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        heroPowerLabel = u.text(L.s(R.string.power_discharge), 12, u.dim, false);
+        pLabelRow.addView(heroPowerLabel);
+        TextView chev = u.text("›", 14, u.dim, false);
+        chev.setIncludeFontPadding(false);
+        pLabelRow.addView(chev, Ui.lp(-2, -2, u.dp(4), 0, 0, u.dp(1)));
+        hr.addView(pLabelRow);
+        heroPower = u.text("--", 24, u.fg, true);
         heroPower.setFontFeatureSettings("tnum");
-        heroPowerSub = u.text("", 12, 0xDDFFFFFF, false);
-        hr.addView(heroPowerLabel);
-        hr.addView(heroPower);
-        hr.addView(heroPowerSub);
-        hero.addView(hr, Ui.lp(-2, -2, u.dp(12), 0, 0, 0));
-        hero.setOnClickListener(v -> showThermalSheet());
-        header.addView(hero, Ui.lp(-1, -2, 0, u.dp(14), 0, 0));
+        hr.addView(heroPower, Ui.lp(-2, -2, 0, u.dp(5), 0, 0));
+        heroPowerSub = u.text("", 12, u.dim, false);
+        heroPowerSub.setFontFeatureSettings("tnum");
+        heroPowerSub.setSingleLine(true);
+        hr.addView(heroPowerSub, Ui.lp(-2, -2, 0, u.dp(6), 0, 0));
+        heroTop.addView(hr);
+        hero.addView(heroTop);
 
-        // 负载卡片：CPU 各簇频率 + GPU
+        // 内部分隔线
+        View hDiv = new View(this);
+        hDiv.setBackgroundColor(u.stroke);
+        hero.addView(hDiv, Ui.lp(-1, u.dp(1), u.dp(14), 0, u.dp(14), 0));
+
+        // 下半区：实时负载 + CPU 各簇紧凑条
         LinearLayout load = u.col();
-        load.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(14));
-        load.setBackground(u.card(u.dp(20)));
+        load.setPadding(u.dp(14), u.dp(9), u.dp(14), u.dp(11));
         LinearLayout lt = u.row();
-        lt.addView(u.text(L.s(R.string.realtime_load), 14, u.fg, true), Ui.weight(1));
+        lt.addView(u.text(L.s(R.string.realtime_load), 13, u.fg, true), Ui.weight(1));
         loadSummary = u.text("", 12, u.dim, false);
         loadSummary.setFontFeatureSettings("tnum");
         lt.addView(loadSummary);
         load.addView(lt);
         clusterRow = new LinearLayout(this);
-        load.addView(clusterRow, Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
-        header.addView(load, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+        load.addView(clusterRow, Ui.lp(-1, -2, 0, u.dp(7), 0, 0));
+        hero.addView(load);
+        header.addView(hero, Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
 
-        // 异常 / 一键清理卡片（取代原来固定在底部的大按钮）
+        // 紧凑状态 / 一键清理操作条（仅存在异常时呈现红色主 CTA，避免多色块争抢焦点）
         cleanCard = u.row();
-        cleanCard.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
-        FrameLayout ib = new FrameLayout(this);
-        cleanIcon = new ImageView(this);
-        cleanIcon.setImageResource(R.drawable.ic_clean);
-        ib.addView(cleanIcon, new FrameLayout.LayoutParams(u.dp(22), u.dp(22), Gravity.CENTER));
-        cleanCard.addView(ib, Ui.lp(u.dp(40), u.dp(40), 0, 0, u.dp(12), 0));
+        cleanCard.setPadding(u.dp(12), u.dp(9), u.dp(10), u.dp(9));
+        cleanCard.setMinimumHeight(u.dp(48));
+        cleanDot = new View(this);
+        GradientDrawable cdd = new GradientDrawable();
+        cdd.setShape(GradientDrawable.OVAL);
+        cdd.setColor(u.good);
+        cleanDot.setBackground(cdd);
+        cleanCard.addView(cleanDot, Ui.lp(u.dp(8), u.dp(8), u.dp(2), 0, u.dp(10), 0));
         LinearLayout cc = u.col();
-        cleanTitle = u.text(L.s(R.string.detecting), 15, u.fg, true);
+        cleanTitle = u.text(L.s(R.string.detecting), 14, u.fg, true);
+        cleanTitle.setSingleLine(true);
+        cleanTitle.setEllipsize(TextUtils.TruncateAt.END);
         cleanSub = u.text("", 12, u.dim, false);
         cleanSub.setSingleLine(true);
         cleanSub.setEllipsize(TextUtils.TruncateAt.END);
         cc.addView(cleanTitle);
         cc.addView(cleanSub, Ui.lp(-1, -2, 0, u.dp(1), 0, 0));
         cleanCard.addView(cc, Ui.weight(1));
-        cleanAction = u.text(L.s(R.string.clean_action), 13, Color.WHITE, true);
-        cleanAction.setPadding(u.dp(14), u.dp(8), u.dp(14), u.dp(8));
+        cleanAction = u.text(L.s(R.string.clean_action), 12, Color.WHITE, true);
+        cleanAction.setPadding(u.dp(13), u.dp(7), u.dp(13), u.dp(7));
         cleanCard.addView(cleanAction, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
         cleanCard.setOnClickListener(v -> confirmClean());
-        header.addView(cleanCard, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+        header.addView(cleanCard, Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
         paintCleanCard(0);
 
         // 提示条
         banner = u.note("", u.warn);
         banner.setTextSize(12);
         banner.setVisibility(View.GONE);
-        header.addView(banner, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+        header.addView(banner, Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
 
-        // 分段式标签
+        // 轻量下划线式分段标签（取消高饱和实心蓝底，让视线直达排行列表）
+        LinearLayout tabWrap = u.col();
         LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(u.dp(4), u.dp(4), u.dp(4), u.dp(4));
-        tabs.setBackground(u.card(u.dp(16)));
         for (int i = 0; i < TABS.length; i++) {
             final int idx = i;
+            LinearLayout cell = u.col();
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setMinimumHeight(u.dp(44));
+            cell.setBackground(rippleMask(8));
             TextView t = u.text(L.s(TABS[i]), 13, u.dim, true);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
-            t.setPadding(0, u.dp(9), 0, u.dp(9));
-            t.setOnClickListener(v -> {
+            t.setPadding(u.dp(2), u.dp(11), u.dp(2), u.dp(8));
+            View ind = new View(this);
+            ind.setBackground(Ui.round(u.accent, u.dp(2)));
+            cell.addView(t);
+            cell.addView(ind, Ui.lp(u.dp(28), u.dp(2.5f), 0, 0, 0, 0));
+            cell.setOnClickListener(v -> {
                 if (tab == idx) return;
                 tab = idx;
                 updateTabs();
                 if (result != null) render(result);
             });
             tabViews[i] = t;
-            tabs.addView(t, Ui.weight(1));
+            tabIndicators[i] = ind;
+            tabs.addView(cell, Ui.weight(1));
         }
-        header.addView(tabs, Ui.lp(-1, -2, 0, u.dp(16), 0, u.dp(4)));
+        tabWrap.addView(tabs);
+        View tabLine = new View(this);
+        tabLine.setBackgroundColor(u.stroke);
+        tabWrap.addView(tabLine, new LinearLayout.LayoutParams(-1, u.dp(1)));
+        header.addView(tabWrap, Ui.lp(-1, -2, 0, u.dp(8), 0, u.dp(4)));
         updateTabs();
 
         // 自动归因状态（仅 LSP 模块页、root 模式）
         profStatus = u.note("", u.dim);
         profStatus.setTextSize(12);
         profStatus.setVisibility(View.GONE);
-        header.addView(profStatus, Ui.lp(-1, -2, 0, u.dp(8), 0, u.dp(4)));
+        header.addView(profStatus, Ui.lp(-1, -2, 0, u.dp(6), 0, u.dp(4)));
 
         list = new ListView(this);
         list.setDivider(null);
@@ -459,19 +519,29 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return list;
     }
 
-    /** 异常卡片配色：有异常为红色，否则为绿色的「状态良好」。 */
+    /** 透明底可点击区域的圆角水波纹遮罩（不遮盖父卡片描边）。 */
+    private android.graphics.drawable.Drawable rippleMask(int radiusDp) {
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(Ui.alpha(u.fg, 0x1F)),
+                null, Ui.round(Color.WHITE, u.dp(radiusDp)));
+    }
+
+    /** 异常状态条配色：有异常为红色强调主 CTA；无异常为克制中性单行提示。 */
     private void paintCleanCard(int bad) {
         int state = bad > 0 ? 1 : 0;
         if (state == lastCleanState) return;
         lastCleanState = state;
         int c = bad > 0 ? u.bad : u.good;
-        GradientDrawable bgd = Ui.round(bad > 0 ? u.badCard : u.card, u.dp(20));
+        GradientDrawable bgd = Ui.round(bad > 0 ? u.badCard : u.card, u.dp(14));
         bgd.setStroke(u.dp(1), bad > 0 ? Ui.alpha(u.bad, 0x55) : u.stroke);
         cleanCard.setBackground(u.ripple(bgd));
-        ((View) cleanIcon.getParent()).setBackground(Ui.round(Ui.tint(c), u.dp(14)));
-        cleanIcon.setColorFilter(c);
-        cleanAction.setTextColor(bad > 0 ? Color.WHITE : u.fg);
-        cleanAction.setBackground(Ui.round(bad > 0 ? u.bad : u.sunken, u.dp(16)));
+        ((GradientDrawable) cleanDot.getBackground()).setColor(c);
+        cleanTitle.setTextColor(bad > 0 ? u.bad : u.fg);
+        cleanAction.setVisibility(bad > 0 ? View.VISIBLE : View.GONE);
+        if (bad > 0) {
+            cleanAction.setTextColor(Color.WHITE);
+            cleanAction.setBackground(Ui.round(u.bad, u.dp(12)));
+        }
     }
 
     // ------------------------------------------------------------------ 工具页
@@ -573,8 +643,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
         for (int i = 0; i < tabViews.length; i++) {
             boolean sel = i == tab;
             tabViews[i].setText(tabCounts[i] > 0 ? L.s(TABS[i]) + " " + tabCounts[i] : L.s(TABS[i]));
-            tabViews[i].setTextColor(sel ? Color.WHITE : u.dim);
-            tabViews[i].setBackground(sel ? Ui.round(u.accent, u.dp(12)) : null);
+            tabViews[i].setTextColor(sel ? u.accent : u.dim);
+            tabViews[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tabIndicators[i].setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
         }
     }
 
@@ -616,11 +687,19 @@ public class MainActivity extends Activity implements Monitor.Listener {
         chip(mode);
         JSONObject dev = s.optJSONObject("device");
         if (dev != null) {
-            headDevice.setText(dev.optString("model") + " · " + dev.optString("soc") + " · Android " + dev.optString("android"));
-            headKernel.setText(L.s(R.string.kernel_label, dev.optString("kernel")) + (shell ? "" : " · " + s.optString("rootImpl")));
+            String kRaw = dev.optString("kernel");
+            int dash = kRaw.indexOf('-');
+            String kShort = dash > 0 ? kRaw.substring(0, dash) : kRaw;
+            List<String> meta = new ArrayList<>();
+            meta.add(dev.optString("model"));
+            meta.add(dev.optString("soc"));
+            meta.add("Android " + dev.optString("android"));
+            if (!kShort.isEmpty()) meta.add(kShort);
+            if (!shell && !s.optString("rootImpl").isEmpty()) meta.add(s.optString("rootImpl"));
+            headDevice.setText(TextUtils.join(" · ", meta));
         }
 
-        // 温度卡片
+        // 温度卡片（扁平中性卡片，仅温度主值与状态点按热力着色）
         Object[] mt = Ui.mainTemp(r);
         double mainTemp = (double) mt[0];
         boolean hasSoc = r.maxTemp > -999, hasSkin = r.skinTemp > -999;
@@ -629,13 +708,23 @@ public class MainActivity extends Activity implements Monitor.Listener {
         List<String> tsub = new ArrayList<>();
         if (hasSoc && hasSkin) tsub.add(L.s(R.string.temp_skin_short, Analyzer.fmt(r.skinTemp)));
         if ((hasSoc || hasSkin) && r.batteryTemp > -999) tsub.add(L.s(R.string.temp_bat_short, Analyzer.fmt(r.batteryTemp)));
-        heroTempSub.setText(TextUtils.join("  ·  ", tsub));
+        heroTempSub.setText(TextUtils.join(" · ", tsub));
         double hot = Math.max(r.maxTemp, r.skinTemp);
         if (hot <= -999) hot = r.batteryTemp;
-        int[] grad = Ui.heatGradient(hot);
-        if (grad != lastGrad) {
-            lastGrad = grad;
-            hero.setBackground(Ui.gradient(grad, u.dp(24)));
+        int hc = u.heatColor(hot);
+        heroTemp.setTextColor(mainTemp > -999 ? hc : u.fg);
+        ((GradientDrawable) heroHeatDot.getBackground()).setColor(hc);
+        if (r.peakTemp > -999 && mainTemp > -999 && r.peakTemp >= mainTemp + 1.0) {
+            heroPeak.setText("↑" + Analyzer.fmt(r.peakTemp) + "°");
+            heroPeak.setVisibility(View.VISIBLE);
+        } else {
+            heroPeak.setVisibility(View.GONE);
+        }
+        if (r.history.size() >= 2) {
+            heroSparkline.setData(r.history, hc);
+            heroSparkline.setVisibility(View.VISIBLE);
+        } else {
+            heroSparkline.setVisibility(View.GONE);
         }
         JSONObject bat = s.optJSONObject("battery");
         if (bat != null) {
@@ -754,30 +843,33 @@ public class MainActivity extends Activity implements Monitor.Listener {
         }
     }
 
-    /** CPU 各簇：当前频率、频率条、限频提示。 */
+    /** CPU 各簇：紧凑双行布局（簇名 + 当前频率同行、细频率条、限频提示）。 */
     private void renderClusters(JSONArray pol) {
         int n = pol == null ? 0 : pol.length();
         if (clusterRow.getChildCount() != n) {
             clusterRow.removeAllViews();
             for (int i = 0; i < n; i++) {
                 LinearLayout t = u.col();
-                t.setPadding(u.dp(10), u.dp(8), u.dp(10), u.dp(9));
-                t.setBackground(Ui.round(u.sunken, u.dp(12)));
-                TextView name = u.text("", 11, u.dim, false);
+                t.setPadding(u.dp(9), u.dp(6), u.dp(9), u.dp(7));
+                t.setBackground(Ui.round(u.sunken, u.dp(10)));
+                LinearLayout head = u.row();
+                TextView name = u.text("", 10, u.dim, false);
                 name.setSingleLine(true);
-                TextView val = u.text("", 15, u.fg, true);
+                TextView val = u.text("", 12, u.fg, true);
                 val.setFontFeatureSettings("tnum");
                 val.setSingleLine(true);
+                head.addView(name, Ui.weight(1));
+                head.addView(val, Ui.lp(-2, -2, u.dp(4), 0, 0, 0));
                 Ui.Bar bar = new Ui.Bar(this, u.track);
                 TextView lim = u.text("", 10, u.dim, false);
+                lim.setFontFeatureSettings("tnum");
                 lim.setSingleLine(true);
-                t.addView(name);
-                t.addView(val);
-                t.addView(bar, Ui.lp(-1, u.dp(4), 0, u.dp(6), 0, u.dp(5)));
+                t.addView(head);
+                t.addView(bar, Ui.lp(-1, u.dp(3), 0, u.dp(5), 0, u.dp(4)));
                 t.addView(lim);
                 t.setTag(new Object[]{name, val, bar, lim});
                 LinearLayout.LayoutParams lp = Ui.weight(1);
-                if (i > 0) lp.leftMargin = u.dp(8);
+                if (i > 0) lp.leftMargin = u.dp(6);
                 clusterRow.addView(t, lp);
             }
         }
@@ -788,7 +880,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
             Object[] v = (Object[]) clusterRow.getChildAt(i).getTag();
             long cur = o.optLong("cur"), max = o.optLong("max"), limit = o.optLong("limit");
             boolean throttled = limit > 0 && max > 0 && limit < max;
-            ((TextView) v[0]).setText("CPU " + Ui.cpuRange(o.optString("cpus")));
+            ((TextView) v[0]).setText(Ui.cpuRange(o.optString("cpus")));
             ((TextView) v[1]).setText(Ui.freq(cur));
             ((Ui.Bar) v[2]).set(max > 0 ? cur / (float) max : 0, throttled ? u.warn : u.accent);
             TextView lim = (TextView) v[3];
@@ -1904,15 +1996,18 @@ public class MainActivity extends Activity implements Monitor.Listener {
             if (convert == null) {
                 h = new Holder();
                 LinearLayout row = new LinearLayout(MainActivity.this);
-                row.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
+                row.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
+                row.setGravity(Gravity.TOP);
                 row.setDuplicateParentStateEnabled(true); // 让卡片水波纹响应列表点击
 
-                h.avatar = u.avatar(42);
-                row.addView(h.avatar, Ui.lp(u.dp(42), u.dp(42), 0, 0, u.dp(12), 0));
+                h.avatar = u.avatar(38);
+                LinearLayout.LayoutParams avLp = Ui.lp(u.dp(38), u.dp(38), 0, u.dp(2), u.dp(11), 0);
+                avLp.gravity = Gravity.CENTER_VERTICAL;
+                row.addView(h.avatar, avLp);
 
                 LinearLayout colv = u.col();
                 LinearLayout top = u.row();
-                h.title = u.text("", 15, u.fg, true);
+                h.title = u.text("", 14.5f, u.fg, true);
                 h.title.setSingleLine(true);
                 h.title.setEllipsize(TextUtils.TruncateAt.END);
                 top.addView(h.title, Ui.weight(1));
@@ -1920,22 +2015,26 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 h.badge.setTextSize(10);
                 top.addView(h.badge, Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
                 colv.addView(top);
-                h.sub = u.text("", 11, u.dim, false);
-                h.sub.setSingleLine(true);
-                h.sub.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-                colv.addView(h.sub, Ui.lp(-1, -2, 0, u.dp(1), 0, 0));
-                h.metrics = u.text("", 12, u.dim, false);
-                colv.addView(h.metrics, Ui.lp(-1, -2, 0, u.dp(4), 0, 0));
-                h.bar = new Ui.Bar(MainActivity.this, u.track);
-                colv.addView(h.bar, Ui.lp(-1, u.dp(3), 0, u.dp(8), 0, 0));
+
+                // 诊断结论置顶于名称正下方（无异常时回退显示类型与包名）
                 h.reasons = u.text("", 12, u.bad, false);
+                h.reasons.setMaxLines(2);
+                h.reasons.setEllipsize(TextUtils.TruncateAt.END);
                 h.reasons.setLineSpacing(u.dp(1), 1f);
-                colv.addView(h.reasons, Ui.lp(-1, -2, 0, u.dp(6), 0, 0));
+                colv.addView(h.reasons, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+
+                h.metrics = u.text("", 11, u.dim, false);
+                h.metrics.setSingleLine(true);
+                h.metrics.setEllipsize(TextUtils.TruncateAt.END);
+                colv.addView(h.metrics, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+
+                h.bar = new Ui.Bar(MainActivity.this, u.track);
+                colv.addView(h.bar, Ui.lp(-1, u.dp(2.5f), 0, u.dp(6), 0, 0));
                 row.addView(colv, Ui.weight(1));
 
                 LinearLayout valCol = u.col();
                 valCol.setGravity(Gravity.END);
-                h.value = u.text("", 17, u.fg, true);
+                h.value = u.text("", 16, u.fg, true);
                 h.value.setFontFeatureSettings("tnum");
                 h.caption = u.text("", 10, u.dim, false);
                 valCol.addView(h.value);
@@ -1943,7 +2042,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 row.addView(valCol, Ui.lp(-2, -2, u.dp(10), 0, 0, 0));
 
                 LinearLayout wrap = new LinearLayout(MainActivity.this);
-                wrap.setPadding(u.dp(16), u.dp(5), u.dp(16), u.dp(5));
+                wrap.setPadding(u.dp(16), u.dp(4), u.dp(16), u.dp(4));
                 wrap.addView(row, new LinearLayout.LayoutParams(-1, -2));
                 h.card = row;
                 wrap.setTag(h);
@@ -1954,12 +2053,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
             Entity e = items.get(pos);
             String name = u.label(e);
             h.title.setText(name);
-            String sub = Ui.typeName(e) + " · " + (e.type == Analyzer.KSU ? e.sub : e.title);
-            if (!e.enabled) sub = L.s(R.string.tag_disabled) + " · " + sub;
-            h.sub.setText(sub);
-            String m = metrics(e);
-            h.metrics.setText(m);
-            h.metrics.setVisibility(m.isEmpty() ? View.GONE : View.VISIBLE);
 
             // 右侧主数值 + 占用条
             double frac;
@@ -1977,7 +2070,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 h.caption.setText(L.s(R.string.cap_measured));
                 frac = e.measuredCpu / 100;
             } else if (e.type == Analyzer.LSP) {
-                // 没有实测数据：显示宿主进程的占用并注明
                 if (hasAppHost(e)) {
                     h.value.setText(Analyzer.fmt(e.scopeCpu) + "%");
                     h.caption.setText(L.s(R.string.st_host_cpu));
@@ -2011,20 +2103,38 @@ public class MainActivity extends Activity implements Monitor.Listener {
             h.value.setTextColor(sharedOnly ? u.dim : e.level == Analyzer.OK ? u.fg : lc);
             h.bar.set((float) Math.min(1, frac), lc);
 
-            StringBuilder rs = new StringBuilder();
-            for (String r : e.reasons) rs.append(rs.length() > 0 ? "\n" : "").append("❗ ").append(r);
-            for (String w : e.warnings) rs.append(rs.length() > 0 ? "\n" : "").append("⚠ ").append(w);
-            List<String> tags = new ArrayList<>(e.tags);
-            if (e.isProtected) tags.add(L.s(R.string.chip_protected));
-            if (!tags.isEmpty()) rs.append(rs.length() > 0 ? "\n" : "").append("🏷 ").append(TextUtils.join(" · ", tags));
-            h.reasons.setText(rs);
-            h.reasons.setTextColor(e.level == Analyzer.BAD ? u.bad : e.level == Analyzer.WARN ? u.warn : u.dim);
-            h.reasons.setVisibility(rs.length() == 0 ? View.GONE : View.VISIBLE);
-            if (e.level != Analyzer.OK) {
-                int bc = u.levelColor(e.level);
-                h.badge.setText(L.s(e.level == Analyzer.BAD ? R.string.level_bad : R.string.level_warn));
-                h.badge.setTextColor(bc);
-                h.badge.setBackground(Ui.round(Ui.tint(bc), u.dp(10)));
+            // 诊断优先：异常/可疑时直接把诊断理由展示在名称正下方（去掉冗余表情符号）
+            List<String> diagLines = new ArrayList<>();
+            diagLines.addAll(e.reasons);
+            diagLines.addAll(e.warnings);
+            if (!diagLines.isEmpty()) {
+                h.reasons.setText(TextUtils.join(" · ", diagLines));
+                h.reasons.setTextColor(e.level == Analyzer.BAD ? u.bad : u.warn);
+                h.reasons.setVisibility(View.VISIBLE);
+            } else {
+                String sub = Ui.typeName(e) + " · " + (e.type == Analyzer.KSU ? e.sub : e.title);
+                if (!e.enabled) sub = L.s(R.string.tag_disabled) + " · " + sub;
+                h.reasons.setText(sub);
+                h.reasons.setTextColor(u.dim);
+                h.reasons.setVisibility(View.VISIBLE);
+            }
+
+            // 次要指标 + 标签合并为干净单行（非普通应用在异常置顶时保留类型前缀）
+            List<String> metaParts = new ArrayList<>();
+            if (!diagLines.isEmpty() && e.type != Analyzer.APP) metaParts.add(Ui.typeName(e));
+            String m = metrics(e);
+            if (!m.isEmpty()) metaParts.add(m.replace('\n', ' '));
+            for (String tg : e.tags) if (!metaParts.contains(tg)) metaParts.add(tg);
+            if (e.isProtected) metaParts.add(L.s(R.string.chip_protected));
+            String meta = TextUtils.join(" · ", metaParts);
+            h.metrics.setText(meta);
+            h.metrics.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
+
+            // 仅禁用态显示小标签（异常/可疑已由主数值颜色 + 置顶诊断行清晰标明，减少标签堆叠）
+            if (!e.enabled) {
+                h.badge.setText(L.s(R.string.tag_disabled));
+                h.badge.setTextColor(u.dim);
+                h.badge.setBackground(Ui.round(Ui.tint(u.dim), u.dp(8)));
                 h.badge.setVisibility(View.VISIBLE);
             } else {
                 h.badge.setVisibility(View.GONE);
@@ -2034,8 +2144,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
             boolean badCard = e.level == Analyzer.BAD;
             if (h.badBg == null || h.badBg != badCard) {
                 h.badBg = badCard;
-                GradientDrawable bgd = Ui.round(badCard ? u.badCard : u.card, u.dp(18));
-                bgd.setStroke(u.dp(1), badCard ? Ui.alpha(u.bad, 0x55) : u.stroke);
+                GradientDrawable bgd = Ui.round(badCard ? u.badCard : u.card, u.dp(14));
+                bgd.setStroke(u.dp(1), badCard ? Ui.alpha(u.bad, 0x44) : u.stroke);
                 h.card.setBackground(u.ripple(bgd));
             }
             h.card.setAlpha(e.enabled ? 1f : 0.55f);
@@ -2047,7 +2157,72 @@ public class MainActivity extends Activity implements Monitor.Listener {
         LinearLayout card;
         FrameLayout avatar;
         Ui.Bar bar;
-        TextView title, sub, metrics, reasons, badge, value, caption;
+        TextView title, metrics, reasons, badge, value, caption;
         Boolean badBg;
+    }
+
+    /** 温度微趋势线：用会话内已采集的温度点绘制轻量折线（零外部依赖）。 */
+    private static final class TempSparkline extends View {
+        private final android.graphics.Paint line = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final android.graphics.Path area = new android.graphics.Path();
+        private float[] vals = new float[0];
+
+        TempSparkline(android.content.Context ctx) {
+            super(ctx);
+            line.setStyle(android.graphics.Paint.Style.STROKE);
+            line.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            line.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            line.setStrokeWidth(ctx.getResources().getDisplayMetrics().density * 1.6f);
+            fill.setStyle(android.graphics.Paint.Style.FILL);
+        }
+
+        void setData(List<Analyzer.HistoryPoint> hist, int color) {
+            int n = Math.min(24, hist.size());
+            if (vals.length != n) vals = new float[n];
+            int start = hist.size() - n;
+            for (int i = 0; i < n; i++) vals[i] = (float) hist.get(start + i).temp;
+            line.setColor(color);
+            fill.setColor(Ui.alpha(color, 0x22));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas cv) {
+            if (vals.length < 2) return;
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float min = vals[0], max = vals[0];
+            for (float v : vals) {
+                if (v < min) min = v;
+                if (v > max) max = v;
+            }
+            float mid = (min + max) / 2f;
+            float half = Math.max(2f, (max - min) / 2f);
+            float lo = mid - half;
+            float span = half * 2f;
+            float pad = line.getStrokeWidth();
+            float usableW = Math.max(1f, w - pad * 2);
+            float usableH = Math.max(1f, h - pad * 2);
+            path.reset();
+            area.reset();
+            for (int i = 0; i < vals.length; i++) {
+                float x = pad + i * usableW / (vals.length - 1);
+                float y = h - pad - ((vals[i] - lo) / span) * usableH;
+                if (i == 0) {
+                    path.moveTo(x, y);
+                    area.moveTo(x, h);
+                    area.lineTo(x, y);
+                } else {
+                    path.lineTo(x, y);
+                    area.lineTo(x, y);
+                }
+            }
+            area.lineTo(pad + usableW, h);
+            area.close();
+            cv.drawPath(area, fill);
+            cv.drawPath(path, line);
+        }
     }
 }
