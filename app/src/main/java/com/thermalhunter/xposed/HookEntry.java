@@ -19,6 +19,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.InetAddress;
@@ -219,7 +220,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                                 // 此时 Binder.getCallingUid() 是 system_server 自己，必须用参数里的 uid。
                                 Object uidArg = param.args[3];
                                 if (!(uidArg instanceof Integer)) return;
-                                int appId = ((Integer) uidArg) % 100000; // UserHandle.getAppId
+                                int uid = (Integer) uidArg;
+                                if (uid < 10000) return;
+                                int appId = uid % 100000; // UserHandle.getAppId
                                 if (!vpnHideAppIds().contains(appId)) return;
                                 if (!Boolean.TRUE.equals(XposedHelpers.callMethod(nc, "hasTransport", TRANSPORT_VPN))) {
                                     return;
@@ -262,7 +265,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
-                                int appId = android.os.Binder.getCallingUid() % 100000;
+                                int uid = Binder.getCallingUid();
+                                if (uid < 10000) return;
+                                int appId = uid % 100000;
                                 if (vpnHideAppIds().contains(appId)) param.setResult(null);
                             } catch (Throwable ignored) {
                             }
@@ -281,7 +286,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                             try {
                                 Object lp = param.getResult();
                                 if (lp == null) return;
-                                int appId = Binder.getCallingUid() % 100000;
+                                int uid = Binder.getCallingUid();
+                                if (uid < 10000) return;
+                                int appId = uid % 100000;
                                 if (!vpnHideAppIds().contains(appId)) return;
                                 Object sanitized = sanitizeLinkProperties(lp);
                                 if (sanitized != lp) param.setResult(sanitized);
@@ -307,7 +314,9 @@ public class HookEntry implements IXposedHookLoadPackage {
                                 if (lp == null || param.args.length < 3) return;
                                 Object uidArg = param.args[2];
                                 if (!(uidArg instanceof Integer)) return;
-                                int appId = ((Integer) uidArg) % 100000;
+                                int uid = (Integer) uidArg;
+                                if (uid < 10000) return;
+                                int appId = uid % 100000;
                                 if (!vpnHideAppIds().contains(appId)) return;
                                 Object sanitized = sanitizeLinkProperties(lp);
                                 if (sanitized != lp) param.setResult(sanitized);
@@ -324,7 +333,9 @@ public class HookEntry implements IXposedHookLoadPackage {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 try {
-                    int appId = Binder.getCallingUid() % 100000;
+                    int uid = Binder.getCallingUid();
+                    if (uid < 10000) return;
+                    int appId = uid % 100000;
                     if (!vpnHideAppIds().contains(appId)) return;
                     Object res = param.getResult();
                     if (res instanceof android.net.NetworkInfo[]) {
@@ -460,11 +471,7 @@ public class HookEntry implements IXposedHookLoadPackage {
             Object routesObj = XposedHelpers.callMethod(lpCopy, "getRoutes");
             if (!(routesObj instanceof List)) return;
             List<?> routes = (List<?>) routesObj;
-            if (findMethodByArity(lpCopy.getClass(), "clearRoutes", 0) == null
-                    || findMethodByArity(lpCopy.getClass(), "addRoute", 1) == null) {
-                return;
-            }
-            List<Object> rebuilt = new ArrayList<>(routes.size());
+            ArrayList<Object> rebuilt = new ArrayList<>(routes.size());
             boolean changed = false;
             for (Object route : routes) {
                 if (route == null) continue;
@@ -482,13 +489,10 @@ public class HookEntry implements IXposedHookLoadPackage {
                 }
             }
             if (!changed) return;
-            XposedHelpers.callMethod(lpCopy, "clearRoutes");
-            for (Object route : rebuilt) {
-                try {
-                    XposedHelpers.callMethod(lpCopy, "addRoute", route);
-                } catch (Throwable ignored) {
-                }
-            }
+            Field routesField = findField(lpCopy.getClass(), "mRoutes");
+            if (routesField == null) return;
+            routesField.setAccessible(true);
+            routesField.set(lpCopy, rebuilt);
         } catch (Throwable ignored) {
         }
     }
@@ -523,10 +527,11 @@ public class HookEntry implements IXposedHookLoadPackage {
         return null;
     }
 
-    private static Method findMethodByArity(Class<?> cls, String name, int arity) {
-        for (Method m : cls.getMethods()) {
-            if (name.equals(m.getName()) && m.getParameterTypes().length == arity) {
-                return m;
+    private static Field findField(Class<?> cls, String name) {
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                return c.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
             }
         }
         return null;
@@ -962,7 +967,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                         } catch (Throwable ignored) {
                         }
                     }
-                    if (uid == null) return;
+                    if (uid == null || uid < 10000) return;
                     if (shotAppIds().contains(uid % 100000)) param.setResult(false);
                 } catch (Throwable ignored) {
                 }

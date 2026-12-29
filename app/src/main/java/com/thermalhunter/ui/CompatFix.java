@@ -28,10 +28,16 @@ final class CompatFix {
     static final String SRC = "/data/local/tmp/thermalhunter_compat_enforce";
     static final String TARGET = "/sys/fs/selinux/enforce";
 
-    /** 一次读回：第 1 行 enforce 文件内容（真实文件无换行符，必须用 echo 包裹补齐），第 2 行影子文件是否存在（1/0）。 */
-    private static final String QUERY = "echo \"$(cat " + TARGET + " 2>/dev/null)\"; [ -f " + SRC + " ] && echo 1 || echo 0";
+    private static final String MOUNT_CHECK =
+            "{ grep -q ' /sys/fs/selinux/enforce ' /proc/self/mountinfo 2>/dev/null"
+            + " || grep -q 'thermalhunter_compat_enforce' /proc/self/mountinfo 2>/dev/null; }";
 
-    /** 状态：active = 修复生效中（影子存在且内容为 0）；value = enforce 文件当前内容；residueExists = 影子文件残留在磁盘。 */
+    /** 一次读回：第 1 行 enforce 文件内容（真实文件无换行符，必须用 echo 包裹补齐），第 2 行影子文件是否存在（1/0），第 3 行 mountinfo 是否仍挂载（1/0）。 */
+    private static final String QUERY = "echo \"$(cat " + TARGET + " 2>/dev/null)\"; "
+            + "[ -f " + SRC + " ] && echo 1 || echo 0; "
+            + MOUNT_CHECK + " && echo 1 || echo 0";
+
+    /** 状态：active = 修复生效中（全局 mountinfo 仍挂载，或影子存在且内容为 0）；value = enforce 文件当前内容；residueExists = 影子文件残留在磁盘。 */
     static final class Status {
         final boolean active;
         final String value;
@@ -74,8 +80,10 @@ final class CompatFix {
                         deliver(cb, false, L.s(R.string.compat_mount_fail, String.valueOf(st.value)), st);
                     }
                 } else {
-                    // 双重 umount 兜底叠加挂载并清理影子残留文件
-                    su("umount " + TARGET + " 2>/dev/null; umount " + TARGET + " 2>/dev/null; rm -f " + SRC);
+                    // 有界循环解除叠加挂载；仅当确认 /proc/self/mountinfo 已无挂载时才删除影子文件，避免掩盖卸载失败
+                    su("i=0; while [ $i -lt 8 ] && " + MOUNT_CHECK + "; do "
+                            + "umount " + TARGET + " 2>/dev/null || break; i=$((i+1)); done; "
+                            + "if [ -r /proc/self/mountinfo ] && ! " + MOUNT_CHECK + "; then rm -f " + SRC + "; fi");
                     Status st = readStatus();
                     if (!st.active && !st.residueExists) {
                         deliver(cb, true, L.s(R.string.compat_restored), st);
@@ -95,12 +103,13 @@ final class CompatFix {
         return L.s(st.active ? R.string.compat_desc_on : R.string.compat_desc_off);
     }
 
-    /** 生效判定：影子文件存在且 enforce 读回 0。 */
+    /** 生效判定：全局 mountinfo 仍存在挂载，或影子文件存在且 enforce 读回 0。 */
     private static Status readStatus() throws Exception {
-        String[] p = su(QUERY).trim().split("\n");
+        String[] p = su(QUERY).split("\n");
         String value = p.length > 0 ? p[0].trim() : "";
         boolean src = p.length > 1 && "1".equals(p[1].trim());
-        return new Status(src && "0".equals(value), value, src);
+        boolean mounted = p.length > 2 && "1".equals(p[2].trim());
+        return new Status(mounted || (src && "0".equals(value)), value, src);
     }
 
     private static void deliver(Reply cb, boolean ok, String msg, Status st) {
