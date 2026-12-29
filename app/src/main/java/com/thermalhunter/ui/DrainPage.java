@@ -23,6 +23,7 @@ import com.thermalhunter.core.DrainStats;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -54,21 +55,21 @@ final class DrainPage {
         view.setVerticalScrollBarEnabled(false);
         view.setFillViewport(true);
         LinearLayout col = u.col();
-        col.setPadding(u.dp(16), u.dp(14), u.dp(16), u.dp(24));
+        col.setPadding(u.dp(16), u.dp(10), u.dp(16), u.dp(20));
 
         LinearLayout top = u.row();
         LinearLayout tc = u.col();
-        tc.addView(u.text(L.s(R.string.dp_title), 24, u.fg, true));
-        sub = u.text(L.s(R.string.dp_sub_default), 12, u.dim, false);
+        tc.addView(u.text(L.s(R.string.dp_title), 22, u.fg, true));
+        sub = u.text(L.s(R.string.dp_sub_default), 11, u.dim, false);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
-        tc.addView(sub);
+        tc.addView(sub, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
         top.addView(tc, Ui.weight(1));
         top.addView(u.iconButton(R.drawable.ic_refresh, L.s(R.string.refresh), v -> refresh()), Ui.lp(u.dp(42), u.dp(42), u.dp(8), 0, 0, 0));
         col.addView(top);
 
         body = u.col();
-        col.addView(body, Ui.lp(-1, -2, 0, u.dp(14), 0, 0));
+        col.addView(body, Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
         view.addView(col, new ViewGroup.LayoutParams(-1, -2));
 
         // 先展示上次保存的报告，读取完成后替换
@@ -155,17 +156,6 @@ final class DrainPage {
 
         body.addView(summaryCard(r));
 
-        long onBattery = r.optLong("onBatteryMs");
-        if (onBattery < 30 * MIN) {
-            body.addView(u.note(L.s(R.string.dp_too_short, DrainStats.dur(onBattery)), u.accent), Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
-        }
-        JSONArray issues = r.optJSONArray("issues");
-        for (int i = 0; issues != null && i < issues.length(); i++) {
-            JSONObject o = issues.optJSONObject(i);
-            body.addView(u.note(o.optString("msg"), o.optInt("level") == DrainStats.BAD ? u.bad : u.warn),
-                    Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
-        }
-
         // 应用：异常在前，其余按耗电排序
         JSONArray apps = r.optJSONArray("apps");
         List<JSONObject> flagged = new ArrayList<>(), rest = new ArrayList<>();
@@ -176,9 +166,10 @@ final class DrainPage {
         flagged.sort((x, y) -> Integer.compare(y.optInt("level"), x.optInt("level")));
         boolean appPowerAvailable = r.optBoolean("appPowerAvailable");
         double total = appPowerAvailable ? Math.max(1, r.optDouble("uidMah", 0)) : 0;
+
+        String rankingFootnote = null;
         if (!appPowerAvailable) {
-            body.addView(u.note(L.s(R.string.dp_app_power_unavailable), u.dim),
-                    Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
+            rankingFootnote = L.s(R.string.dp_app_power_unavailable);
         } else {
             JSONArray excluded = r.optJSONArray("excludedPowerComponents");
             if (excluded != null && excluded.length() > 0) {
@@ -188,120 +179,205 @@ final class DrainPage {
                     if (!n.isEmpty()) names.add(n);
                 }
                 if (!names.isEmpty()) {
-                    body.addView(u.note(L.s(R.string.dp_excluded_power_note,
-                            TextUtils.join(L.s(R.string.list_sep), names)), u.dim),
-                            Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
+                    rankingFootnote = L.s(R.string.dp_excluded_power_note,
+                            TextUtils.join(L.s(R.string.list_sep), names));
                 }
             }
         }
+
         if (!flagged.isEmpty()) {
-            section(L.s(R.string.dp_sec_flagged, flagged.size()));
-            for (JSONObject o : flagged) body.addView(appCard(o, total), Ui.lp(-1, -2, 0, 0, 0, u.dp(8)));
+            section(L.s(R.string.dp_sec_flagged, flagged.size()), 14);
+            for (int i = 0; i < flagged.size(); i++) {
+                body.addView(appCard(flagged.get(i), total, false),
+                        Ui.lp(-1, -2, 0, 0, 0, i + 1 < flagged.size() ? u.dp(8) : 0));
+            }
         }
-        section(L.s(R.string.dp_sec_ranking));
+
+        section(L.s(R.string.dp_sec_ranking), 14);
+        if (rankingFootnote != null) {
+            TextView fn = u.text(rankingFootnote, 11, u.dim, false);
+            fn.setLineSpacing(u.dp(1), 1f);
+            body.addView(fn, Ui.lp(-1, -2, u.dp(4), 0, u.dp(4), u.dp(8)));
+        }
+
+        LinearLayout rankGroup = u.col();
+        rankGroup.setBackground(u.card(u.dp(16)));
         int shown = 0;
         for (JSONObject o : rest) {
             if (shown >= 25) break;
-            body.addView(appCard(o, total), Ui.lp(-1, -2, 0, 0, 0, u.dp(8)));
+            if (shown > 0) {
+                View div = new View(a);
+                div.setBackgroundColor(u.stroke);
+                rankGroup.addView(div, Ui.lp(-1, u.dp(1), u.dp(60), 0, u.dp(12), 0));
+            }
+            rankGroup.addView(appCard(o, total, true));
             shown++;
         }
-        if (shown == 0) body.addView(u.text(L.s(flagged.isEmpty() ? R.string.dp_no_app_data : R.string.dp_rest_low), 13, u.dim, false),
-                Ui.lp(-1, -2, u.dp(4), 0, 0, 0));
+        if (shown > 0) {
+            body.addView(rankGroup);
+        } else {
+            body.addView(u.text(L.s(flagged.isEmpty() ? R.string.dp_no_app_data : R.string.dp_rest_low), 13, u.dim, false),
+                    Ui.lp(-1, -2, u.dp(4), 0, 0, 0));
+        }
 
         JSONArray comps = r.optJSONArray("components");
         if (comps != null && comps.length() > 0) {
-            section(L.s(R.string.dp_sec_components));
+            section(L.s(R.string.dp_sec_components), 18);
             body.addView(barBox(comps, "mah", " mAh", 6));
         }
         JSONArray reasons = r.optJSONArray("wakeReasons");
         if (reasons != null && reasons.length() > 0) {
-            section(L.s(R.string.dp_sec_wakeup_src));
+            section(L.s(R.string.dp_sec_wakeup_src), 18);
             body.addView(timeBox(reasons));
         }
         JSONArray kwl = r.optJSONArray("kernelWakelocks");
         if (kwl != null && kwl.length() > 0) {
-            section(L.s(R.string.dp_sec_kernel_wl));
+            section(L.s(R.string.dp_sec_kernel_wl), 18);
             body.addView(timeBox(kwl));
         }
 
         JSONArray hist = DrainWatcher.history(a);
         if (hist.length() > 0) {
-            section(L.s(R.string.dp_sec_history));
+            section(L.s(R.string.dp_sec_history), 18);
             for (int i = 0; i < hist.length() && i < 10; i++) {
                 body.addView(historyCard(hist.optJSONObject(i)), Ui.lp(-1, -2, 0, 0, 0, u.dp(8)));
             }
         }
 
-        section(L.s(R.string.dp_sec_watch));
+        section(L.s(R.string.dp_sec_watch), 18);
         body.addView(watchRow());
         body.addView(u.note(L.s(R.string.dp_note), u.dim), Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
     }
 
-    private void section(String s) {
-        body.addView(u.sectionTitle(s), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
+    private void section(String s, int topDp) {
+        body.addView(u.sectionTitle(s), Ui.lp(-1, -2, 0, u.dp(topDp), 0, u.dp(7)));
     }
 
     private View summaryCard(JSONObject r) {
         LinearLayout c = u.col();
-        c.setPadding(u.dp(18), u.dp(16), u.dp(18), u.dp(16));
+        c.setBackground(u.card(u.dp(18)));
         int level = overallLevel(r);
-        int[] grad = level == DrainStats.BAD ? Ui.GRAD_HOT : level == DrainStats.WARN ? Ui.GRAD_WARM : Ui.GRAD_COOL;
-        c.setBackground(Ui.gradient(grad, u.dp(24)));
-        c.setElevation(u.dp(2));
+        int statusColor = level == DrainStats.BAD ? u.bad : level == DrainStats.WARN ? u.warn : u.good;
 
-        LinearLayout top = u.row();
+        // 上半区：已耗电主数值 + 状态标签 + 亮/熄屏占比条
+        LinearLayout upper = u.col();
+        upper.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(11));
+
+        LinearLayout top = new LinearLayout(a);
+        top.setGravity(Gravity.TOP);
         LinearLayout l = u.col();
-        l.addView(u.text(L.s(R.string.dp_used), 12, 0xDDFFFFFF, false));
+        LinearLayout labelRow = u.row();
+        View sdot = new View(a);
+        GradientDrawable sdd = new GradientDrawable();
+        sdd.setShape(GradientDrawable.OVAL);
+        sdd.setColor(statusColor);
+        sdot.setBackground(sdd);
+        labelRow.addView(sdot, Ui.lp(u.dp(6), u.dp(6), 0, 0, u.dp(6), 0));
+        labelRow.addView(u.text(L.s(R.string.dp_used), 12, u.dim, false));
+        l.addView(labelRow);
+
         long pct = r.optLong("dischargePct");
-        TextView big = u.text(pct + "%", 38, Color.WHITE, true);
+        TextView big = u.text(pct + "%", 32, level == DrainStats.OK ? u.fg : statusColor, true);
         big.setFontFeatureSettings("tnum");
-        l.addView(big);
+        l.addView(big, Ui.lp(-2, -2, 0, u.dp(1), 0, 0));
+
         String mah = r.optLong("dischargeMah") > 0 ? L.s(R.string.dp_approx_mah, r.optLong("dischargeMah")) : "";
-        l.addView(u.text(L.s(R.string.dp_on_battery, DrainStats.dur(r.optLong("onBatteryMs")), mah), 12, 0xDDFFFFFF, false));
+        TextView span = u.text(L.s(R.string.dp_on_battery, DrainStats.dur(r.optLong("onBatteryMs")), mah), 12, u.dim, false);
+        span.setFontFeatureSettings("tnum");
+        span.setSingleLine(true);
+        span.setEllipsize(TextUtils.TruncateAt.END);
+        l.addView(span, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
         top.addView(l, Ui.weight(1));
-        TextView verdict = u.text(L.s(level == DrainStats.BAD ? R.string.dp_verdict_bad : level == DrainStats.WARN ? R.string.dp_verdict_warn : R.string.dp_verdict_ok),
-                12, Color.WHITE, true);
-        verdict.setPadding(u.dp(10), u.dp(4), u.dp(10), u.dp(4));
-        verdict.setBackground(Ui.round(0x33FFFFFF, u.dp(12)));
-        LinearLayout.LayoutParams vp = Ui.lp(-2, -2, u.dp(8), 0, 0, 0);
-        vp.gravity = Gravity.TOP;
-        top.addView(verdict, vp);
-        c.addView(top);
+
+        TextView verdict = u.chip(L.s(level == DrainStats.BAD ? R.string.dp_verdict_bad : level == DrainStats.WARN ? R.string.dp_verdict_warn : R.string.dp_verdict_ok),
+                statusColor);
+        top.addView(verdict, Ui.lp(-2, -2, u.dp(8), u.dp(2), 0, 0));
+        upper.addView(top);
 
         // 亮屏 / 熄屏 时长比例条
         long on = r.optLong("screenOnMs"), off = r.optLong("screenOffMs");
         if (on + off > 0) {
-            Ui.Bar bar = new Ui.Bar(a, 0x40FFFFFF);
-            bar.set(on / (float) (on + off), Color.WHITE);
-            c.addView(bar, Ui.lp(-1, u.dp(5), 0, u.dp(12), 0, u.dp(6)));
+            Ui.Bar bar = new Ui.Bar(a, u.track);
+            bar.set(on / (float) (on + off), u.accent);
+            upper.addView(bar, Ui.lp(-1, u.dp(4), 0, u.dp(10), 0, u.dp(5)));
             LinearLayout lg = u.row();
-            lg.addView(u.text(L.s(R.string.dp_screen_on, DrainStats.dur(on)), 11, 0xDDFFFFFF, false), Ui.weight(1));
-            lg.addView(u.text(L.s(R.string.dp_screen_off, DrainStats.dur(off)), 11, 0xDDFFFFFF, false));
-            c.addView(lg);
+            TextView onTv = u.text(L.s(R.string.dp_screen_on, DrainStats.dur(on)), 11, u.dim, false);
+            onTv.setFontFeatureSettings("tnum");
+            lg.addView(onTv, Ui.weight(1));
+            TextView offTv = u.text(L.s(R.string.dp_screen_off, DrainStats.dur(off)), 11, u.dim, false);
+            offTv.setFontFeatureSettings("tnum");
+            lg.addView(offTv);
+            upper.addView(lg);
         }
+        c.addView(upper);
 
-        // 三个核心指标
+        // 内部分隔线 + 三列核心指标条
+        View div1 = new View(a);
+        div1.setBackgroundColor(u.stroke);
+        c.addView(div1, Ui.lp(-1, u.dp(1), u.dp(14), 0, u.dp(14), 0));
+
         LinearLayout tiles = new LinearLayout(a);
+        tiles.setPadding(u.dp(14), u.dp(9), u.dp(14), u.dp(10));
         double active = r.optDouble("activeRate", -1), standby = r.optDouble("standbyRate", -1);
         double awake = r.optDouble("awakeRatio", -1);
-        tiles.addView(heroTile(L.s(R.string.dp_tile_active), active >= 0 ? fmtRate(active) : "--"), Ui.weight(1));
-        LinearLayout.LayoutParams p2 = Ui.weight(1);
-        p2.leftMargin = u.dp(8);
-        tiles.addView(heroTile(L.s(R.string.dp_tile_standby), standby >= 0 ? fmtRate(standby) : "--"), p2);
-        LinearLayout.LayoutParams p3 = Ui.weight(1);
-        p3.leftMargin = u.dp(8);
-        tiles.addView(heroTile(L.s(R.string.dp_tile_deep), awake >= 0 ? Math.round((1 - awake) * 100) + "%" : "--"), p3);
-        c.addView(tiles, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+        int standbyColor = standby >= 3.0 ? u.bad : standby >= 1.5 ? u.warn : u.fg;
+        int deepColor = awake >= 0 && (1 - awake) < 0.75 ? u.bad : awake >= 0 && (1 - awake) < 0.9 ? u.warn : u.fg;
+        tiles.addView(metricCol(L.s(R.string.dp_tile_active), active >= 0 ? fmtRate(active) : "--", u.fg), Ui.weight(1));
+        tiles.addView(vRule(), Ui.lp(u.dp(1), u.dp(28), u.dp(6), u.dp(4), u.dp(6), 0));
+        tiles.addView(metricCol(L.s(R.string.dp_tile_standby), standby >= 0 ? fmtRate(standby) : "--", standbyColor), Ui.weight(1));
+        tiles.addView(vRule(), Ui.lp(u.dp(1), u.dp(28), u.dp(6), u.dp(4), u.dp(6), 0));
+        tiles.addView(metricCol(L.s(R.string.dp_tile_deep), awake >= 0 ? Math.round((1 - awake) * 100) + "%" : "--", deepColor), Ui.weight(1));
+        c.addView(tiles);
+
+        // 内联周期告警与短周期提示（收进摘要卡底栏，不拆成高占用横幅）
+        List<Object[]> alerts = new ArrayList<>();
+        long onBattery = r.optLong("onBatteryMs");
+        if (onBattery < 30 * MIN) {
+            alerts.add(new Object[]{L.s(R.string.dp_too_short, DrainStats.dur(onBattery)), u.accent});
+        }
+        JSONArray issues = r.optJSONArray("issues");
+        for (int i = 0; issues != null && i < issues.length(); i++) {
+            JSONObject o = issues.optJSONObject(i);
+            alerts.add(new Object[]{o.optString("msg"), o.optInt("level") == DrainStats.BAD ? u.bad : u.warn});
+        }
+        if (!alerts.isEmpty()) {
+            View div2 = new View(a);
+            div2.setBackgroundColor(u.stroke);
+            c.addView(div2, Ui.lp(-1, u.dp(1), u.dp(14), 0, u.dp(14), 0));
+            LinearLayout alertBox = u.col();
+            alertBox.setPadding(u.dp(14), u.dp(8), u.dp(14), u.dp(10));
+            for (int i = 0; i < alerts.size(); i++) {
+                String msg = (String) alerts.get(i)[0];
+                int col = (int) alerts.get(i)[1];
+                LinearLayout ar = new LinearLayout(a);
+                ar.setGravity(Gravity.TOP);
+                View dot = new View(a);
+                GradientDrawable dd = new GradientDrawable();
+                dd.setShape(GradientDrawable.OVAL);
+                dd.setColor(col);
+                dot.setBackground(dd);
+                ar.addView(dot, Ui.lp(u.dp(6), u.dp(6), 0, u.dp(5), u.dp(8), 0));
+                TextView tv = u.text(msg, 12, col, false);
+                tv.setLineSpacing(u.dp(1), 1f);
+                ar.addView(tv, Ui.weight(1));
+                alertBox.addView(ar, Ui.lp(-1, -2, 0, i > 0 ? u.dp(5) : 0, 0, 0));
+            }
+            c.addView(alertBox);
+        }
         return c;
     }
 
-    private View heroTile(String label, String value) {
+    private View vRule() {
+        View v = new View(a);
+        v.setBackgroundColor(u.stroke);
+        return v;
+    }
+
+    private View metricCol(String label, String value, int valueColor) {
         LinearLayout t = u.col();
-        t.setPadding(u.dp(10), u.dp(8), u.dp(10), u.dp(9));
-        t.setBackground(Ui.round(0x26FFFFFF, u.dp(14)));
-        TextView l = u.text(label, 11, 0xDDFFFFFF, false);
+        TextView l = u.text(label, 11, u.dim, false);
         l.setSingleLine(true);
-        TextView v = u.text(value, 15, Color.WHITE, true);
+        TextView v = u.text(value, 15, valueColor, true);
         v.setFontFeatureSettings("tnum");
         v.setSingleLine(true);
         t.addView(l);
@@ -318,48 +394,55 @@ final class DrainPage {
 
     // ------------------------------------------------------------------ 应用卡片与详情
 
-    private View appCard(JSONObject o, double total) {
+    private View appCard(JSONObject o, double total, boolean grouped) {
         String name = DrainWatcher.label(a, o);
         int level = o.optInt("level");
-        LinearLayout row = u.row();
-        row.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
+        LinearLayout row = new LinearLayout(a);
+        row.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
         row.setGravity(Gravity.TOP);
-        boolean badCard = level == DrainStats.BAD;
-        GradientDrawable bgd = Ui.round(badCard ? u.badCard : u.card, u.dp(18));
-        bgd.setStroke(u.dp(1), badCard ? Ui.alpha(u.bad, 0x55) : u.stroke);
-        row.setBackground(u.ripple(bgd));
+        if (grouped) {
+            row.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Ui.alpha(u.fg, 0x1F)),
+                    null, Ui.round(Color.WHITE, u.dp(12))));
+        } else {
+            boolean badCard = level == DrainStats.BAD;
+            GradientDrawable bgd = Ui.round(badCard ? u.badCard : u.card, u.dp(14));
+            bgd.setStroke(u.dp(1), badCard ? Ui.alpha(u.bad, 0x44) : u.stroke);
+            row.setBackground(u.ripple(bgd));
+        }
 
-        FrameLayout av = u.avatar(40);
-        u.bindAvatar(av, icon(o), name, o.optInt("uid") % 100000 < 10000 ? 0xFF0EA5E9 : 0xFF10B981);
-        row.addView(av, Ui.lp(u.dp(40), u.dp(40), 0, 0, u.dp(12), 0));
+        FrameLayout av = u.avatar(38);
+        bindAppIconAsync(av, o, name);
+        LinearLayout.LayoutParams avLp = Ui.lp(u.dp(38), u.dp(38), 0, u.dp(2), u.dp(11), 0);
+        avLp.gravity = Gravity.CENTER_VERTICAL;
+        row.addView(av, avLp);
 
         LinearLayout c = u.col();
-        LinearLayout tr = u.row();
-        TextView t = u.text(name, 15, u.fg, true);
+        TextView t = u.text(name, 14.5f, u.fg, true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        tr.addView(t, Ui.weight(1));
-        if (level != DrainStats.OK) {
-            int lc = level == DrainStats.BAD ? u.bad : u.warn;
-            TextView badge = u.chip(L.s(level == DrainStats.BAD ? R.string.level_bad : R.string.level_warn), lc);
-            badge.setTextSize(10);
-            tr.addView(badge, Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+        c.addView(t);
+
+        // 诊断优先：异常/可疑理由直接置于应用名正下方，去掉表情符号与重复胶囊
+        String rs = reasonsText(o);
+        if (!rs.isEmpty()) {
+            TextView rv = u.text(rs, 12, level == DrainStats.BAD ? u.bad : u.warn, false);
+            rv.setMaxLines(2);
+            rv.setEllipsize(TextUtils.TruncateAt.END);
+            rv.setLineSpacing(u.dp(1), 1f);
+            c.addView(rv, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
         }
-        c.addView(tr);
-        TextView m = u.text(metrics(o), 12, u.dim, false);
-        m.setLineSpacing(u.dp(1), 1f);
-        c.addView(m, Ui.lp(-1, -2, 0, u.dp(3), 0, 0));
+
+        TextView m = u.text(metrics(o), 11, u.dim, false);
+        m.setSingleLine(true);
+        m.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(m, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+
         double mah = o.optDouble("mah", 0);
         if (total > 0) {
             Ui.Bar bar = new Ui.Bar(a, u.track);
             bar.set((float) (mah / total), level == DrainStats.OK ? u.accent : level == DrainStats.BAD ? u.bad : u.warn);
-            c.addView(bar, Ui.lp(-1, u.dp(3), 0, u.dp(8), 0, 0));
-        }
-        String rs = reasonsText(o);
-        if (!rs.isEmpty()) {
-            TextView rv = u.text(rs, 12, level == DrainStats.BAD ? u.bad : u.warn, false);
-            rv.setLineSpacing(u.dp(1), 1f);
-            c.addView(rv, Ui.lp(-1, -2, 0, u.dp(6), 0, 0));
+            c.addView(bar, Ui.lp(-1, u.dp(2.5f), 0, u.dp(6), 0, 0));
         }
         row.addView(c, Ui.weight(1));
 
@@ -367,7 +450,7 @@ final class DrainPage {
             LinearLayout vc = u.col();
             vc.setGravity(Gravity.END);
             TextView v = u.text(mah >= 10 ? String.valueOf(Math.round(mah)) : String.format(Locale.US, "%.1f", mah),
-                    17, level == DrainStats.OK ? u.fg : level == DrainStats.BAD ? u.bad : u.warn, true);
+                    16, level == DrainStats.OK ? u.fg : level == DrainStats.BAD ? u.bad : u.warn, true);
             v.setFontFeatureSettings("tnum");
             vc.addView(v);
             vc.addView(u.text("mAh · " + Math.round(mah / total * 100) + "%", 10, u.dim, false));
@@ -376,6 +459,29 @@ final class DrainPage {
 
         row.setOnClickListener(x -> showDetail(o, name, total));
         return row;
+    }
+
+    private void bindAppIconAsync(FrameLayout av, JSONObject o, String name) {
+        int color = o.optInt("uid") % 100000 < 10000 ? 0xFF0EA5E9 : 0xFF10B981;
+        JSONArray pk = o.optJSONArray("pkgs");
+        if (o.optInt("uid") % 100000 < 10000 || pk == null || pk.length() == 0) {
+            u.bindAvatar(av, null, name, color);
+            return;
+        }
+        final String pkg = pk.optString(0);
+        Object[] cached = u.appInfoCached(pkg);
+        if (cached != null) {
+            u.bindAvatar(av, (Drawable) cached[1], name, color);
+            return;
+        }
+        u.bindAvatar(av, null, name, color);
+        WeakReference<FrameLayout> ref = new WeakReference<>(av);
+        u.loadAppInfoAsync(pkg, () -> {
+            FrameLayout box = ref.get();
+            if (box == null) return;
+            Object[] info = u.appInfoCached(pkg);
+            if (info != null) u.bindAvatar(box, (Drawable) info[1], name, color);
+        });
     }
 
     private Drawable icon(JSONObject o) {
@@ -396,11 +502,11 @@ final class DrainPage {
     }
 
     private static String reasonsText(JSONObject o) {
-        StringBuilder sb = new StringBuilder();
+        List<String> parts = new ArrayList<>();
         JSONArray r = o.optJSONArray("reasons"), w = o.optJSONArray("warnings");
-        for (int i = 0; r != null && i < r.length(); i++) sb.append(sb.length() > 0 ? "\n" : "").append("❗ ").append(r.optString(i));
-        for (int i = 0; w != null && i < w.length(); i++) sb.append(sb.length() > 0 ? "\n" : "").append("⚠ ").append(w.optString(i));
-        return sb.toString();
+        for (int i = 0; r != null && i < r.length(); i++) parts.add(r.optString(i));
+        for (int i = 0; w != null && i < w.length(); i++) parts.add(w.optString(i));
+        return TextUtils.join(" · ", parts);
     }
 
     private void showDetail(JSONObject o, String name, double total) {
