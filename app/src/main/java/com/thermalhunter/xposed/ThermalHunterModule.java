@@ -2,40 +2,78 @@ package com.thermalhunter.xposed;
 
 import android.util.Log;
 
+import java.lang.reflect.Method;
+
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 /**
- * 新 libxposed API 102 入口（minApiVersion=101，兼容 LSPosed 2.x API 101/102）。
- * 配合 META-INF/xposed/ 声明文件让模块被识别为新式 API 102 模块；同时保留 legacy 声明与
- * HookEntry 以兼容旧框架，HookEntry.install 内置幂等守卫避免重复挂钩。
+ * 原生 libxposed API 102 入口（minApiVersion=101，targetApiVersion=102）。
  *
- * 注意：system_server 在新 API 里不会触发 onPackageLoaded（系统包由
- * onSystemServerStarting 单独回调，且包名标识为 "system" 而非 "android"），
- * 故必须同时覆盖两个回调；onPackageLoaded 仍在 API 101/102 通用生效。
+ * LSPosed 2.x 在模块声明 targetApiVersion=102 时会彻底移除 legacy de.robv.android.xposed.*
+ * 类加载可见性，因此本类与 {@link HookCore} 完全使用原生 {@code io.github.libxposed.api}
+ * 拦截器链（{@code hook(method).intercept(chain -> ...)}），不引用任何 legacy Xposed 类。
  */
-public final class ThermalHunterModule extends XposedModule {
+public final class ThermalHunterModule extends XposedModule implements XposedBackend {
 
     private static final String TAG = "ThermalHunter";
 
     @Override
     public void onSystemServerStarting(XposedModuleInterface.SystemServerStartingParam param) {
         try {
-            HookEntry.install("android", param.getClassLoader());
+            HookCore.install(this, "android", param.getClassLoader());
         } catch (Throwable t) {
-            Log.e(TAG, "system-server install failed", t);
+            log("ThermalHunter: system-server install failed: " + t);
         }
     }
 
     @Override
     public void onPackageLoaded(XposedModuleInterface.PackageLoadedParam param) {
         try {
-            // 新式路径下系统包标识为 "system"；旧式为 "android"——统一交给 install 判断
             String pkg = param.getPackageName();
             if ("system".equals(pkg)) pkg = "android";
-            HookEntry.install(pkg, param.getDefaultClassLoader());
+            HookCore.install(this, pkg, param.getDefaultClassLoader());
         } catch (Throwable t) {
-            Log.e(TAG, "new-api entry install failed", t);
+            log("ThermalHunter: package install failed: " + t);
+        }
+    }
+
+    @Override
+    public void hook(Method method, Callback callback) {
+        super.hook(method).intercept(chain -> {
+            Call call = new Call(chain.getThisObject(), chain.getArgs().toArray());
+            try {
+                callback.before(call);
+            } catch (Throwable ignored) {
+            }
+            if (call.resultOverridden) {
+                return call.result;
+            }
+            try {
+                call.result = chain.proceed();
+            } catch (Throwable t) {
+                call.throwable = t;
+            }
+            try {
+                callback.after(call);
+            } catch (Throwable ignored) {
+            }
+            if (call.resultOverridden) {
+                return call.result;
+            }
+            if (call.throwable != null) {
+                throw call.throwable;
+            }
+            return call.result;
+        });
+    }
+
+    @Override
+    public void log(String message) {
+        try {
+            super.log(Log.INFO, TAG, message);
+        } catch (Throwable t) {
+            Log.i(TAG, message);
         }
     }
 }
