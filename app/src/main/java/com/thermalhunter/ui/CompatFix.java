@@ -31,13 +31,15 @@ final class CompatFix {
     /** 一次读回：第 1 行 enforce 文件内容（真实文件无换行符，必须用 echo 包裹补齐），第 2 行影子文件是否存在（1/0）。 */
     private static final String QUERY = "echo \"$(cat " + TARGET + " 2>/dev/null)\"; [ -f " + SRC + " ] && echo 1 || echo 0";
 
-    /** 状态：active = 修复生效中（影子存在且内容为 0）；value = enforce 文件当前内容。 */
+    /** 状态：active = 修复生效中（影子存在且内容为 0）；value = enforce 文件当前内容；residueExists = 影子文件残留在磁盘。 */
     static final class Status {
         final boolean active;
         final String value;
-        Status(boolean active, String value) {
+        final boolean residueExists;
+        Status(boolean active, String value, boolean residueExists) {
             this.active = active;
             this.value = value;
+            this.residueExists = residueExists;
         }
     }
 
@@ -58,7 +60,7 @@ final class CompatFix {
         });
     }
 
-    /** enable=true 挂载影子；false umount 还原（影子文件保留作下次挂载源）。完成后带回最新状态。 */
+    /** enable=true 挂载影子；false umount 还原并删除影子文件。完成后带回最新状态。 */
     static void set(boolean enable, Reply cb) {
         runAsync(() -> {
             try {
@@ -72,10 +74,10 @@ final class CompatFix {
                         deliver(cb, false, L.s(R.string.compat_mount_fail, String.valueOf(st.value)), st);
                     }
                 } else {
-                    // 双重 umount 兜底叠加挂载；保留影子文件（16 字节，重启用作下次挂载源）
-                    su("umount " + TARGET + " 2>/dev/null; umount " + TARGET + " 2>/dev/null");
+                    // 双重 umount 兜底叠加挂载并清理影子残留文件
+                    su("umount " + TARGET + " 2>/dev/null; umount " + TARGET + " 2>/dev/null; rm -f " + SRC);
                     Status st = readStatus();
-                    if (!st.active) {
+                    if (!st.active && !st.residueExists) {
                         deliver(cb, true, L.s(R.string.compat_restored), st);
                     } else {
                         deliver(cb, false, L.s(R.string.compat_umount_fail), st);
@@ -98,7 +100,7 @@ final class CompatFix {
         String[] p = su(QUERY).trim().split("\n");
         String value = p.length > 0 ? p[0].trim() : "";
         boolean src = p.length > 1 && "1".equals(p[1].trim());
-        return new Status(src && "0".equals(value), value);
+        return new Status(src && "0".equals(value), value, src);
     }
 
     private static void deliver(Reply cb, boolean ok, String msg, Status st) {

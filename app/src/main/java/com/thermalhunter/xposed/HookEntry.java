@@ -1,19 +1,36 @@
 package com.thermalhunter.xposed;
 
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.SystemClock;
+
+import com.thermalhunter.core.RootHidePolicy;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.File;
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileReader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -70,6 +87,8 @@ public class HookEntry implements IXposedHookLoadPackage {
             hookAlarms(cl);
             hookConnectivityHide(cl);
             hookScreenshotUnlock(cl);
+            hookAppListHide(cl);
+            hookSettingsDebugHide(cl);
             return;
         }
         // 其余包（含 system_server 托管的 providers.settings / telecom 等）一律不装 hook：
@@ -82,13 +101,46 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final int TRANSPORT_VPN = 4;
     private static final int NET_CAPABILITY_NOT_VPN = 15;
 
-    // ---------------------------------------------------------------- system_server 级 VPN 隐身
+    // ---------------------------------------------------------------- system_server 级 config 缓存
 
-    /** 目标应用的 appId 集合（名单里包名解析出的 uid），周期性刷新。 */
-    private static volatile java.util.Set<Integer> sVpnHideAppIds = java.util.Collections.emptySet();
-    // 初值 -30s：开机头 30 秒 elapsedRealtime<30000，若初值 0 会误判「缓存未过期」而返回空名单，
-    // 导致刚开机这段时间 system_server 端 VPN 隐身不生效。
-    private static volatile long sVpnHideAt = -30_000L;
+    private static final long CONFIG_CHECK_INTERVAL_MS = 1_500L;
+    private static final File PACKAGES_LIST_FILE = new File("/data/system/packages.list");
+    private static final File VPN_HIDE_FILE = new File(STATS_DIR, "vpnhide.json");
+    private static final File SHOT_FILE = new File(STATS_DIR, "screenshot.json");
+    private static final File ROOT_HIDE_FILE = new File(STATS_DIR, "roothide.json");
+
+    private static final class RootHideState {
+        static final RootHideState EMPTY = new RootHideState(
+                false, false, Collections.emptySet(), Collections.emptySet());
+
+        final boolean appListHide;
+        final boolean debugHide;
+        final Set<Integer> targetAppIds;
+        final Set<String> hiddenPkgs;
+
+        RootHideState(boolean appListHide, boolean debugHide,
+                      Set<Integer> targetAppIds, Set<String> hiddenPkgs) {
+            this.appListHide = appListHide;
+            this.debugHide = debugHide;
+            this.targetAppIds = targetAppIds;
+            this.hiddenPkgs = hiddenPkgs;
+        }
+    }
+
+    /** 目标应用的 appId 集合（名单里包名解析出的 uid），按 mtime 节流刷新。 */
+    private static final ConfigMtimeCache<Set<Integer>> sVpnHideCache =
+            new ConfigMtimeCache<>(CONFIG_CHECK_INTERVAL_MS, SystemClock::elapsedRealtime,
+                    HookEntry::loadAppIdsFromJsonArrayFile, Collections.emptySet());
+
+    /** 截图解锁名单的 appId 集合（/data/system/thermalhunter/screenshot.json），按 mtime 节流刷新。 */
+    private static final ConfigMtimeCache<Set<Integer>> sShotCache =
+            new ConfigMtimeCache<>(CONFIG_CHECK_INTERVAL_MS, SystemClock::elapsedRealtime,
+                    HookEntry::loadAppIdsFromJsonArrayFile, Collections.emptySet());
+
+    /** Root 隐身策略快照（/data/system/thermalhunter/roothide.json），按 mtime 节流刷新。 */
+    private static final ConfigMtimeCache<RootHideState> sRootHideCache =
+            new ConfigMtimeCache<>(CONFIG_CHECK_INTERVAL_MS, SystemClock::elapsedRealtime,
+                    HookEntry::loadRootHideState, RootHideState.EMPTY);
 
     /**
      * VPN 隐身总入口。Android 16 的 ConnectivityService 由 tethering mainline 模块的独立
@@ -229,13 +281,10 @@ public class HookEntry implements IXposedHookLoadPackage {
                             try {
                                 Object lp = param.getResult();
                                 if (lp == null) return;
-                                int appId = android.os.Binder.getCallingUid() % 100000;
+                                int appId = Binder.getCallingUid() % 100000;
                                 if (!vpnHideAppIds().contains(appId)) return;
-                                if (XposedHelpers.callMethod(lp, "getHttpProxy") == null) return;
-                                // 克隆后改造，绝不动原对象
-                                Object copy = lp.getClass().getConstructor(lp.getClass()).newInstance(lp);
-                                XposedHelpers.callMethod(copy, "setHttpProxy", new Object[]{null});
-                                param.setResult(copy);
+                                Object sanitized = sanitizeLinkProperties(lp);
+                                if (sanitized != lp) param.setResult(sanitized);
                             } catch (Throwable ignored) {
                             }
                         }
@@ -260,10 +309,8 @@ public class HookEntry implements IXposedHookLoadPackage {
                                 if (!(uidArg instanceof Integer)) return;
                                 int appId = ((Integer) uidArg) % 100000;
                                 if (!vpnHideAppIds().contains(appId)) return;
-                                if (XposedHelpers.callMethod(lp, "getHttpProxy") == null) return;
-                                Object copy = lp.getClass().getConstructor(lp.getClass()).newInstance(lp);
-                                XposedHelpers.callMethod(copy, "setHttpProxy", new Object[]{null});
-                                param.setResult(copy);
+                                Object sanitized = sanitizeLinkProperties(lp);
+                                if (sanitized != lp) param.setResult(sanitized);
                             } catch (Throwable ignored) {
                             }
                         }
@@ -277,14 +324,24 @@ public class HookEntry implements IXposedHookLoadPackage {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 try {
-                    int appId = android.os.Binder.getCallingUid() % 100000;
+                    int appId = Binder.getCallingUid() % 100000;
                     if (!vpnHideAppIds().contains(appId)) return;
                     Object res = param.getResult();
                     if (res instanceof android.net.NetworkInfo[]) {
                         android.net.NetworkInfo[] arr = (android.net.NetworkInfo[]) res;
-                        for (int i = 0; i < arr.length; i++) arr[i] = sanitizeNetworkInfo(arr[i]);
+                        android.net.NetworkInfo[] copy = null;
+                        for (int i = 0; i < arr.length; i++) {
+                            android.net.NetworkInfo s = sanitizeNetworkInfo(arr[i]);
+                            if (s != arr[i]) {
+                                if (copy == null) copy = arr.clone();
+                                copy[i] = s;
+                            }
+                        }
+                        if (copy != null) param.setResult(copy);
                     } else if (res instanceof android.net.NetworkInfo) {
-                        param.setResult(sanitizeNetworkInfo((android.net.NetworkInfo) res));
+                        android.net.NetworkInfo ni = (android.net.NetworkInfo) res;
+                        android.net.NetworkInfo s = sanitizeNetworkInfo(ni);
+                        if (s != ni) param.setResult(s);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -311,64 +368,571 @@ public class HookEntry implements IXposedHookLoadPackage {
         return fake;
     }
 
-    /** 隐身名单：读 root 端写入的 /data/system/thermalhunter/vpnhide.json（字符串 JSON 数组）。
-     *  该目录归 system 所有，system_server 可读。名单由 App 通过 root 写入，改动最迟 30 秒生效。 */
-    private static java.util.Set<String> vpnHidePkgs() {
-        java.util.Set<String> pkgs = new java.util.HashSet<>();
+    /** 克隆并净化 LinkProperties：清除 HttpProxy、替换 VPN 接口名、移除 VPN stacked links 与路由接口泄露。 */
+    private static Object sanitizeLinkProperties(Object lp) {
         try {
-            File f = new File(STATS_DIR, "vpnhide.json");
-            if (!f.exists()) return pkgs;
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(new FileReader(f))) {
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
+            boolean hasProxy = false;
+            try {
+                hasProxy = XposedHelpers.callMethod(lp, "getHttpProxy") != null;
+            } catch (Throwable ignored) {
             }
-            JSONArray arr = new JSONArray(sb.toString());
-            for (int i = 0; i < arr.length(); i++) {
-                String p = arr.optString(i, "");
-                if (!p.isEmpty()) pkgs.add(p);
+            boolean vpnIface = false;
+            try {
+                Object ifaceObj = XposedHelpers.callMethod(lp, "getInterfaceName");
+                vpnIface = ifaceObj instanceof String
+                        && RootHidePolicy.isVpnInterfaceName((String) ifaceObj);
+            } catch (Throwable ignored) {
             }
+            List<String> vpnStackedIfaces = findVpnStackedInterfaces(lp);
+            boolean vpnRoute = hasVpnRoute(lp);
+            if (!hasProxy && !vpnIface && vpnStackedIfaces.isEmpty() && !vpnRoute) {
+                return lp;
+            }
+            // 克隆后改造，绝不动原对象
+            Object copy = lp.getClass().getConstructor(lp.getClass()).newInstance(lp);
+            if (hasProxy) {
+                try {
+                    XposedHelpers.callMethod(copy, "setHttpProxy", new Object[]{null});
+                } catch (Throwable ignored) {
+                }
+            }
+            if (vpnIface) {
+                try {
+                    XposedHelpers.callMethod(copy, "setInterfaceName", "wlan0");
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!vpnStackedIfaces.isEmpty()) {
+                for (String sIface : vpnStackedIfaces) {
+                    try {
+                        XposedHelpers.callMethod(copy, "removeStackedLink", sIface);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (vpnRoute) {
+                sanitizeLinkRoutes(copy);
+            }
+            return copy;
         } catch (Throwable ignored) {
+            return lp;
         }
-        return pkgs;
     }
 
-    /** 名单包名 → appId 集合；每 30 秒刷新一次。读 root 写入的名单 + /data/system/packages.list。 */
-    private static java.util.Set<Integer> vpnHideAppIds() {
-        long now = SystemClock.elapsedRealtime();
-        if (now - sVpnHideAt < 30_000) return sVpnHideAppIds;
-        sVpnHideAt = now;
-        java.util.Set<Integer> ids = new java.util.HashSet<>();
+    private static List<String> findVpnStackedInterfaces(Object lp) {
+        List<String> matches = Collections.emptyList();
         try {
-            java.util.Set<String> pkgs = vpnHidePkgs();
-            if (!pkgs.isEmpty()) {
-                try (BufferedReader br = new BufferedReader(new FileReader("/data/system/packages.list"))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        int sp = line.indexOf(' ');
-                        if (sp <= 0) continue;
-                        String pkg = line.substring(0, sp);
-                        if (!pkgs.contains(pkg)) continue;
-                        int sp2 = line.indexOf(' ', sp + 1);
-                        if (sp2 <= sp) continue;
-                        try {
-                            ids.add(Integer.parseInt(line.substring(sp + 1, sp2)) % 100000);
-                        } catch (NumberFormatException ignored) {
-                        }
-                    }
+            Object stacked = XposedHelpers.callMethod(lp, "getStackedLinks");
+            if (!(stacked instanceof List)) return matches;
+            for (Object sub : (List<?>) stacked) {
+                if (sub == null) continue;
+                Object ifaceObj = XposedHelpers.callMethod(sub, "getInterfaceName");
+                if (ifaceObj instanceof String
+                        && RootHidePolicy.isVpnInterfaceName((String) ifaceObj)) {
+                    if (matches.isEmpty()) matches = new ArrayList<>();
+                    matches.add((String) ifaceObj);
                 }
             }
         } catch (Throwable ignored) {
         }
-        sVpnHideAppIds = ids;
-        return ids;
+        return matches;
+    }
+
+    private static boolean hasVpnRoute(Object lp) {
+        try {
+            Object routes = XposedHelpers.callMethod(lp, "getRoutes");
+            if (!(routes instanceof List)) return false;
+            for (Object route : (List<?>) routes) {
+                if (route == null) continue;
+                Object rIface = XposedHelpers.callMethod(route, "getInterface");
+                if (rIface instanceof String
+                        && RootHidePolicy.isVpnInterfaceName((String) rIface)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void sanitizeLinkRoutes(Object lpCopy) {
+        try {
+            Object routesObj = XposedHelpers.callMethod(lpCopy, "getRoutes");
+            if (!(routesObj instanceof List)) return;
+            List<?> routes = (List<?>) routesObj;
+            if (findMethodByArity(lpCopy.getClass(), "clearRoutes", 0) == null
+                    || findMethodByArity(lpCopy.getClass(), "addRoute", 1) == null) {
+                return;
+            }
+            List<Object> rebuilt = new ArrayList<>(routes.size());
+            boolean changed = false;
+            for (Object route : routes) {
+                if (route == null) continue;
+                Object rIface = null;
+                try {
+                    rIface = XposedHelpers.callMethod(route, "getInterface");
+                } catch (Throwable ignored) {
+                }
+                if (rIface instanceof String && RootHidePolicy.isVpnInterfaceName((String) rIface)) {
+                    changed = true;
+                    Object cloned = cloneRouteWithInterface(route, "wlan0");
+                    if (cloned != null) rebuilt.add(cloned);
+                } else {
+                    rebuilt.add(route);
+                }
+            }
+            if (!changed) return;
+            XposedHelpers.callMethod(lpCopy, "clearRoutes");
+            for (Object route : rebuilt) {
+                try {
+                    XposedHelpers.callMethod(lpCopy, "addRoute", route);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Object cloneRouteWithInterface(Object route, String iface) {
+        try {
+            Object dest = XposedHelpers.callMethod(route, "getDestination");
+            Object gw = XposedHelpers.callMethod(route, "getGateway");
+            Class<?> cls = route.getClass();
+            try {
+                int type = (Integer) XposedHelpers.callMethod(route, "getType");
+                for (Constructor<?> ctor : cls.getConstructors()) {
+                    Class<?>[] pt = ctor.getParameterTypes();
+                    if (pt.length == 4 && pt[2] == String.class && pt[3] == int.class
+                            && (dest == null || pt[0].isInstance(dest))
+                            && (gw == null || InetAddress.class.isAssignableFrom(pt[1]))) {
+                        return ctor.newInstance(dest, gw, iface, type);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            for (Constructor<?> ctor : cls.getConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                if (pt.length == 3 && pt[2] == String.class
+                        && (dest == null || pt[0].isInstance(dest))
+                        && (gw == null || InetAddress.class.isAssignableFrom(pt[1]))) {
+                    return ctor.newInstance(dest, gw, iface);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Method findMethodByArity(Class<?> cls, String name, int arity) {
+        for (Method m : cls.getMethods()) {
+            if (name.equals(m.getName()) && m.getParameterTypes().length == arity) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    /** VPN 隐身名单包名 → appId 集合；按 mtime 节流刷新（最多 1.5 秒生效）。 */
+    private static Set<Integer> vpnHideAppIds() {
+        return sVpnHideCache.get(VPN_HIDE_FILE, PACKAGES_LIST_FILE);
+    }
+
+    /** 截图解锁名单包名 → appId 集合；按 mtime 节流刷新（最多 1.5 秒生效）。 */
+    private static Set<Integer> shotAppIds() {
+        return sShotCache.get(SHOT_FILE, PACKAGES_LIST_FILE);
+    }
+
+    /** Root 隐身策略快照；按 mtime 节流刷新（最多 1.5 秒生效）。 */
+    private static RootHideState rootHideState() {
+        return sRootHideCache.get(ROOT_HIDE_FILE, PACKAGES_LIST_FILE);
+    }
+
+    private static String readTextFile(File f) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+        }
+        return sb.toString();
+    }
+
+    private static Set<String> parseStringArray(JSONArray arr) {
+        if (arr == null || arr.length() == 0) return Collections.emptySet();
+        Set<String> out = new HashSet<>();
+        for (int i = 0; i < arr.length(); i++) {
+            String p = arr.optString(i, "");
+            if (!p.isEmpty()) out.add(p);
+        }
+        return Collections.unmodifiableSet(out);
+    }
+
+    private static Set<Integer> resolveAppIds(Set<String> pkgs, File pkgList) throws Exception {
+        if (pkgs.isEmpty() || pkgList == null || !pkgList.exists()) {
+            return Collections.emptySet();
+        }
+        Set<Integer> ids = new HashSet<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(pkgList))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                int sp = line.indexOf(' ');
+                if (sp <= 0) continue;
+                String pkg = line.substring(0, sp);
+                if (!pkgs.contains(pkg)) continue;
+                int sp2 = line.indexOf(' ', sp + 1);
+                if (sp2 <= sp) continue;
+                try {
+                    ids.add(Integer.parseInt(line.substring(sp + 1, sp2)) % 100000);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return Collections.unmodifiableSet(ids);
+    }
+
+    private static Set<Integer> loadAppIdsFromJsonArrayFile(File cfg, File pkgList) throws Exception {
+        if (cfg == null || !cfg.exists()) return Collections.emptySet();
+        JSONArray arr = new JSONArray(readTextFile(cfg));
+        return resolveAppIds(parseStringArray(arr), pkgList);
+    }
+
+    private static RootHideState loadRootHideState(File cfg, File pkgList) throws Exception {
+        if (cfg == null || !cfg.exists()) return RootHideState.EMPTY;
+        JSONObject o = new JSONObject(readTextFile(cfg));
+        boolean appListHide = o.optBoolean("appListHide", false);
+        boolean debugHide = o.optBoolean("debugHide", false);
+        Set<String> targets = parseStringArray(o.optJSONArray("targets"));
+        Set<String> hiddenPkgs = parseStringArray(o.optJSONArray("hiddenPkgs"));
+        Set<Integer> targetAppIds = resolveAppIds(targets, pkgList);
+        return new RootHideState(appListHide, debugHide, targetAppIds, hiddenPkgs);
+    }
+
+    // ---------------------------------------------------------------- 应用列表隐身 (API 30+)
+
+    private static void hookAppListHide(ClassLoader cl) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            XC_MethodHook filterHook = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        RootHideState st = rootHideState();
+                        if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+                            return;
+                        }
+                        Integer callingUid = null;
+                        Object targetSetting = null;
+                        // Android 13-16: (Computer, int callingUid, Object callingSetting, PackageStateInternal target, int userId)
+                        if (param.args.length >= 4 && param.args[1] instanceof Integer) {
+                            callingUid = (Integer) param.args[1];
+                            targetSetting = param.args[3];
+                        // Android 11-12: (int callingUid, SettingBase callingSetting, PackageSetting target, int userId)
+                        } else if (param.args.length >= 3 && param.args[0] instanceof Integer) {
+                            callingUid = (Integer) param.args[0];
+                            targetSetting = param.args[2];
+                        } else {
+                            int uidIdx = -1;
+                            for (int i = 0; i < param.args.length; i++) {
+                                if (param.args[i] instanceof Integer) {
+                                    callingUid = (Integer) param.args[i];
+                                    uidIdx = i;
+                                    break;
+                                }
+                            }
+                            if (uidIdx >= 0) {
+                                for (int i = param.args.length - 1; i > uidIdx; i--) {
+                                    Object cand = param.args[i];
+                                    if (cand == null || cand instanceof Integer
+                                            || cand instanceof Boolean || cand instanceof String) {
+                                        continue;
+                                    }
+                                    if (extractPkgName(cand) != null) {
+                                        targetSetting = cand;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (callingUid == null || targetSetting == null) return;
+                        String targetPkg = extractPkgName(targetSetting);
+                        if (targetPkg == null || targetPkg.isEmpty()) return;
+                        int targetAppId = extractAppId(targetSetting);
+                        if (RootHidePolicy.shouldFilterPackage(
+                                st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs,
+                                targetPkg, targetAppId)) {
+                            param.setResult(Boolean.TRUE);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
+
+            int count = 0;
+            Class<?> base = XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilterBase", cl);
+            if (base == null) {
+                base = XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilter", cl);
+            }
+            if (base != null && hasDeclaredNonAbstractMethod(base, "shouldFilterApplication")) {
+                count += XposedBridge.hookAllMethods(base, "shouldFilterApplication", filterHook).size();
+            }
+            Class<?> impl = XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilterImpl", cl);
+            if (impl != null && impl != base && hasDeclaredNonAbstractMethod(impl, "shouldFilterApplication")) {
+                count += XposedBridge.hookAllMethods(impl, "shouldFilterApplication", filterHook).size();
+            }
+            XposedBridge.log(TAG + "applist-hide shouldFilterApplication hooks=" + count);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "applist-hide AppsFilter hook failed: " + t);
+        }
+
+        try {
+            Class<?> ce = XposedHelpers.findClassIfExists("com.android.server.pm.ComputerEngine", cl);
+            if (ce == null) {
+                ce = XposedHelpers.findClassIfExists("com.android.server.pm.PackageManagerService", cl);
+            }
+            if (ce == null) {
+                XposedBridge.log(TAG + "applist-hide: ComputerEngine/PMS not found");
+                return;
+            }
+            Set<XC_MethodHook.Unhook> u1 = XposedBridge.hookAllMethods(ce, "getPackagesForUid",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                RootHideState st = rootHideState();
+                                if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+                                    return;
+                                }
+                                Object res = param.getResult();
+                                if (!(res instanceof String[]) || param.args.length < 1
+                                        || !(param.args[0] instanceof Integer)) {
+                                    return;
+                                }
+                                String[] orig = (String[]) res;
+                                String[] filtered = RootHidePolicy.filterPackagesForUid(
+                                        st.appListHide, Binder.getCallingUid(), (Integer) param.args[0],
+                                        st.targetAppIds, st.hiddenPkgs, orig);
+                                if (filtered != orig) param.setResult(filtered);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            Set<XC_MethodHook.Unhook> u2 = XposedBridge.hookAllMethods(ce, "getNameForUid",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                RootHideState st = rootHideState();
+                                if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+                                    return;
+                                }
+                                Object res = param.getResult();
+                                if (!(res instanceof String) || param.args.length < 1
+                                        || !(param.args[0] instanceof Integer)) {
+                                    return;
+                                }
+                                String orig = (String) res;
+                                String filtered = RootHidePolicy.filterNameForUid(
+                                        st.appListHide, Binder.getCallingUid(), (Integer) param.args[0],
+                                        st.targetAppIds, st.hiddenPkgs, orig);
+                                if (filtered != orig) param.setResult(filtered);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            Set<XC_MethodHook.Unhook> u3 = XposedBridge.hookAllMethods(ce, "getNamesForUids",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                RootHideState st = rootHideState();
+                                if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+                                    return;
+                                }
+                                Object res = param.getResult();
+                                if (!(res instanceof String[]) || param.args.length < 1
+                                        || !(param.args[0] instanceof int[])) {
+                                    return;
+                                }
+                                int callingUid = Binder.getCallingUid();
+                                int[] uids = (int[]) param.args[0];
+                                String[] orig = (String[]) res;
+                                String[] copy = null;
+                                int len = Math.min(uids.length, orig.length);
+                                for (int i = 0; i < len; i++) {
+                                    String filtered = RootHidePolicy.filterNameForUid(
+                                            st.appListHide, callingUid, uids[i],
+                                            st.targetAppIds, st.hiddenPkgs, orig[i]);
+                                    if (filtered != orig[i]) {
+                                        if (copy == null) copy = orig.clone();
+                                        copy[i] = filtered;
+                                    }
+                                }
+                                if (copy != null) param.setResult(copy);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            XposedBridge.log(TAG + "applist-hide uid hooks=" + (u1.size() + u2.size() + u3.size()));
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "applist-hide UID hook failed: " + t);
+        }
+    }
+
+    private static boolean hasDeclaredNonAbstractMethod(Class<?> cls, String name) {
+        for (Method m : cls.getDeclaredMethods()) {
+            if (name.equals(m.getName()) && !Modifier.isAbstract(m.getModifiers())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String extractPkgName(Object setting) {
+        if (setting == null) return null;
+        try {
+            Object v = XposedHelpers.callMethod(setting, "getPackageName");
+            if (v instanceof String) return (String) v;
+        } catch (Throwable ignored) {
+        }
+        for (String field : new String[]{"name", "mName"}) {
+            try {
+                Object v = XposedHelpers.getObjectField(setting, field);
+                if (v instanceof String) return (String) v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static int extractAppId(Object setting) {
+        if (setting == null) return -1;
+        try {
+            Object v = XposedHelpers.callMethod(setting, "getAppId");
+            if (v instanceof Integer) return (Integer) v;
+        } catch (Throwable ignored) {
+        }
+        for (String field : new String[]{"appId", "mAppId"}) {
+            try {
+                Object v = XposedHelpers.getObjectField(setting, field);
+                if (v instanceof Integer) return (Integer) v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return -1;
+    }
+
+    // ---------------------------------------------------------------- ADB / 开发者选项隐身
+
+    private static void hookSettingsDebugHide(ClassLoader cl) {
+        try {
+            Class<?> transport = XposedHelpers.findClassIfExists(
+                    "android.content.ContentProvider$Transport", cl);
+            if (transport == null) {
+                XposedBridge.log(TAG + "debug-hide: ContentProvider$Transport not found");
+                return;
+            }
+            Set<XC_MethodHook.Unhook> u1 = XposedBridge.hookAllMethods(transport, "call",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                RootHideState st = rootHideState();
+                                if (!st.debugHide || st.targetAppIds.isEmpty()) return;
+                                int callingUid = Binder.getCallingUid();
+                                if (callingUid < 10000
+                                        || !st.targetAppIds.contains(callingUid % 100000)) {
+                                    return;
+                                }
+                                if (param.getThrowable() != null) return;
+                                for (int i = 1; i + 1 < param.args.length; i++) {
+                                    Object methodObj = param.args[i];
+                                    if (!(methodObj instanceof String)) continue;
+                                    String method = (String) methodObj;
+                                    String table;
+                                    if ("GET_global".equals(method)) {
+                                        table = "global";
+                                    } else if ("GET_secure".equals(method)) {
+                                        table = "secure";
+                                    } else {
+                                        continue;
+                                    }
+                                    if (i >= 2) {
+                                        if (!"settings".equals(param.args[i - 1])) return;
+                                    } else if (!isSettingsProviderTransport(param.thisObject)) {
+                                        return;
+                                    }
+                                    Object argObj = param.args[i + 1];
+                                    if (!(argObj instanceof String)) return;
+                                    String spoofed = RootHidePolicy.spoofSettingValue(
+                                            true, table, (String) argObj);
+                                    if (spoofed == null) return;
+                                    Bundle b = new Bundle();
+                                    b.putString("value", spoofed);
+                                    param.setResult(b);
+                                    return;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            Set<XC_MethodHook.Unhook> u2 = XposedBridge.hookAllMethods(transport, "query",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                RootHideState st = rootHideState();
+                                if (!st.debugHide || st.targetAppIds.isEmpty()) return;
+                                int callingUid = Binder.getCallingUid();
+                                if (callingUid < 10000
+                                        || !st.targetAppIds.contains(callingUid % 100000)) {
+                                    return;
+                                }
+                                if (param.getThrowable() != null) return;
+                                Uri uri = null;
+                                for (Object a : param.args) {
+                                    if (a instanceof Uri) {
+                                        uri = (Uri) a;
+                                        break;
+                                    }
+                                }
+                                if (uri == null || !"settings".equals(uri.getAuthority())) return;
+                                List<String> segs = uri.getPathSegments();
+                                if (segs == null || segs.size() != 2) return;
+                                String key = segs.get(1);
+                                String spoofed = RootHidePolicy.spoofSettingValue(
+                                        true, segs.get(0), key);
+                                if (spoofed == null) return;
+                                Object old = param.getResult();
+                                if (old instanceof Cursor) {
+                                    try {
+                                        Cursor c = (Cursor) old;
+                                        if (!c.isClosed()) c.close();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                                MatrixCursor mc = new MatrixCursor(new String[]{"name", "value"});
+                                mc.addRow(new Object[]{key, spoofed});
+                                param.setResult(mc);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            XposedBridge.log(TAG + "debug-hide hooks call=" + u1.size() + " query=" + u2.size());
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "debug-hide hook failed: " + t);
+        }
+    }
+
+    private static boolean isSettingsProviderTransport(Object transport) {
+        if (transport == null) return false;
+        try {
+            Object outer = XposedHelpers.getObjectField(transport, "this$0");
+            return outer != null && outer.getClass().getName().contains("SettingsProvider");
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     // ---------------------------------------------------------------- 截图限制解除
-
-    /** 截图解锁名单的 appId 集合（/data/system/thermalhunter/screenshot.json），30 秒缓存。 */
-    private static volatile java.util.Set<Integer> sShotAppIds = java.util.Collections.emptySet();
-    private static volatile long sShotAt = -30_000L;
 
     /**
      * system_server 层解除 FLAG_SECURE：WindowState.isSecureLocked() 是 surface 创建时
@@ -416,58 +980,6 @@ public class HookEntry implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             // 个别版本没有 isSecure，忽略
         }
-    }
-
-    /** 截图解锁名单：读 root 端写入的 /data/system/thermalhunter/screenshot.json（字符串 JSON 数组）。 */
-    private static java.util.Set<String> shotPkgs() {
-        java.util.Set<String> pkgs = new java.util.HashSet<>();
-        try {
-            File f = new File(STATS_DIR, "screenshot.json");
-            if (!f.exists()) return pkgs;
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(new FileReader(f))) {
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-            }
-            JSONArray arr = new JSONArray(sb.toString());
-            for (int i = 0; i < arr.length(); i++) {
-                String p = arr.optString(i, "");
-                if (!p.isEmpty()) pkgs.add(p);
-            }
-        } catch (Throwable ignored) {
-        }
-        return pkgs;
-    }
-
-    /** 名单包名 → appId 集合；每 30 秒刷新一次（与 vpnHideAppIds 相同机制）。 */
-    private static java.util.Set<Integer> shotAppIds() {
-        long now = SystemClock.elapsedRealtime();
-        if (now - sShotAt < 30_000) return sShotAppIds;
-        sShotAt = now;
-        java.util.Set<Integer> ids = new java.util.HashSet<>();
-        try {
-            java.util.Set<String> pkgs = shotPkgs();
-            if (!pkgs.isEmpty()) {
-                try (BufferedReader br = new BufferedReader(new FileReader("/data/system/packages.list"))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        int sp = line.indexOf(' ');
-                        if (sp <= 0) continue;
-                        String pkg = line.substring(0, sp);
-                        if (!pkgs.contains(pkg)) continue;
-                        int sp2 = line.indexOf(' ', sp + 1);
-                        if (sp2 <= sp) continue;
-                        try {
-                            ids.add(Integer.parseInt(line.substring(sp + 1, sp2)) % 100000);
-                        } catch (NumberFormatException ignored) {
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        sShotAppIds = ids;
-        return ids;
     }
 
     // ---------------------------------------------------------------- wakelock

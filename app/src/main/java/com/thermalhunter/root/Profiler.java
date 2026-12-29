@@ -41,8 +41,9 @@ final class Profiler {
     static final String SIMPLEPERF = "/system/bin/simpleperf";
     /** LSPosed 框架自身代码的来源键（归入「框架转发」）。 */
     static final String FRAMEWORK = "framework";
-    private static final String DATA = "/data/local/tmp/thermalhunter_perf.data";
-    private static final String TEXT = "/data/local/tmp/thermalhunter_perf.txt";
+    private static final String DIR = "/data/system/thermalhunter";
+    private static final String DATA = DIR + "/perf.data";
+    private static final String TEXT = DIR + "/perf.txt";
     private static final String[] SYSTEM_PREFIXES = {"/system/", "/apex/", "/vendor/", "/product/", "/system_ext/", "/odm/"};
     private static final String[] BRIDGE_MARKS = {"de.robv.android.xposed.", "io.github.libxposed.", "org.lsposed.",
             "LSPHooker", "lsplant", "LSPlant"};
@@ -81,6 +82,7 @@ final class Profiler {
         if (!available()) throw new Exception(T.k("r_no_simpleperf_at", SIMPLEPERF));
         StringBuilder pids = new StringBuilder();
         for (int pid : targets.keySet()) pids.append(pids.length() > 0 ? "," : "").append(pid);
+        ensureDir();
         new File(DATA).delete();
         new File(TEXT).delete();
         long w0 = System.nanoTime();
@@ -414,6 +416,14 @@ final class Profiler {
     }
 
     // ------------------------------------------------------------------ 工具
+
+    private static void ensureDir() {
+        File dir = new File(DIR);
+        if (!dir.exists() && dir.mkdirs()) {
+            Sys.exec("chown", "system:system", DIR);
+            Sys.exec("chmod", "700", DIR);
+        }
+    }
 
     private static long parseLong(String s) {
         try {
