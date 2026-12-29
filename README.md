@@ -17,7 +17,11 @@
 | 单项操作 | 应用：强行停止 / 停用（冻结）/ 重新启用；进程：杀死；KSU 模块：禁用 / 启用（优先 `ksud module disable`，失败则写 `disable` 标记文件）；LSP 模块：禁用 / 启用 |
 | 悬浮窗 | 在任意界面上方实时显示温度、功耗和发热最高的 5 个进程 / 应用；可拖动，轻点展开 / 收起；通知栏常驻并可一键关闭，熄屏自动暂停采样 |
 | 模块自动归因 | （root）用系统自带的 simpleperf 每 30 秒低频采样一次注入了模块且在占用 CPU 的进程（system_server、被作用的应用），解析模块 APK 的 dex 类名，按调用栈算出每个 LSPosed 模块实际消耗的 CPU，并据此判定异常；只在打开本应用界面时运行（只开悬浮窗时不运行），可在设置中关闭 |
-| VPN 隐身 | 对所选应用在其进程内让 VPN / 代理检测 API（NetworkCapabilities、NetworkInterface）报告「无 VPN」；需在 LSPosed 作用域里包含这些应用。补齐内核层 vpnhide 模块挡不住的框架 API 检测 |
+| VPN 隐身 | 在 `system_server` 层对所选应用隐藏 VPN / 代理及 `LinkProperties` 网卡/路由痕迹（抹除 `NetworkCapabilities` 的 VPN 标志，隐藏默认代理、`HttpProxy` 与 `tun` 等接口/路由）。**只需在 App 中勾选一次即可生效，无需将金融/银行应用加入 LSPosed 作用域** |
+| Root 隐身与体检 | （root）非注入式隐身与诊断中心：在 `system_server` 内置轻量敏感应用列表隐藏（Android 11+，自动避让 HMA-OSS）与 ADB/开发者选项隐藏（`adb_enabled` / `adb_wifi_enabled` / `development_settings_enabled`）；执行 9 项实时体检并支持一键修复（清理兼容修复残留、清理泄露的 LSPosed 作用域、在线 `resetprop -n`、开启 KSU `kernel_umount`/`selinux_hide`、启用/同步 TrickyStore `target.txt` 等） |
+| 配套 KSU 模块 | 内置纯 POSIX Shell、无注入的伴随模块 `thermalhunter_hide`（随 APK `assets/thermalhunter_hide.zip` 打包，支持 App 内 1 键安装并在线应用，CI 同时独立发布 `ThermalHunter-Hide-<version>.zip`）。提供安全 `resetprop -n`、开机自动清理兼容修复残留、非冲突 `ksu_susfs` 路径隐藏、TrickyStore 目标同步及开机卡死熔断保护 |
+| 兼容修复管控 | 对 `/sys/fs/selinux/enforce` 的 bind-mount 兼容修复在启用前增加高风险警告（`mountinfo` 痕迹会导致金融/Google Pay 风控失败，KernelSU 3.x 建议改用官方 `selinux_hide`）；停用时有界卸载并清理 `/data/local/tmp/thermalhunter_compat_enforce`，体检同时检测残留并支持一键卸载清理 |
+| 热重启 | 在设置与「Root 隐身与体检」底部提供热重启（`setprop ctl.restart zygote`），数秒内重载 Zygote 与系统框架，使 LSPosed 作用域清理与框架状态无需冷重启即可生效 |
 | 刷新率 | （root/shell）读取屏幕支持的刷新率，一键锁定全局 min/peak，高刷对所有应用统一生效，不再被系统按应用限频 |
 
 ## 界面语言
@@ -36,6 +40,7 @@
 | 强行停止 / 停用（冻结）应用 | ✅ | ✅ |
 | 杀死 native 进程 / 其他应用进程 | ✅ | ❌ |
 | KSU 模块、LSP 模块扫描与禁用 | ✅ | ❌ |
+| Root 隐身与体检、配套模块安装、兼容修复 | ✅ | ❌ |
 | 应用唤醒锁 / 闹钟统计（LSPosed hook） | ✅ | ❌ |
 
 Shizuku 模式用法：安装 [Shizuku](https://shizuku.rikka.app/)，在开发者选项中开启「无线调试」，在 Shizuku 中通过无线调试配对并启动服务；打开本应用后在弹窗中允许授权。手机重启后需要在 Shizuku 中重新启动服务。
@@ -43,16 +48,22 @@ Shizuku 模式用法：安装 [Shizuku](https://shizuku.rikka.app/)，在开发�
 ## 架构
 
 ```
-App 界面 (MainActivity)  ──stdin/stdout 行协议──▶  常驻进程（su 或 Shizuku + app_process 运行本 APK 内的 RootMain）
-   │                                                 ├─ Scanner：/proc、温度、电池、cpufreq、GED、唤醒源
-   │                                                 ├─ KsuModules：模块扫描 + 进程归属
-   │                                                 ├─ LspModules：用 SQLite 读写 LSPosed 配置库
-   │                                                 └─ Actions：kill / am force-stop / pm disable / ksud（带保护名单）
+App 界面 (MainActivity / RootHideUi)  ──stdin/stdout 行协议──▶  常驻进程（su 或 Shizuku + app_process 运行本 APK 内的 RootMain）
+   │                                                              ├─ Scanner：/proc、温度、电池、cpufreq、GED、唤醒源
+   │                                                              ├─ KsuModules / LspModules：模块扫描、作用域读取与泄露清理
+   │                                                              ├─ RootHide：9 项实时体检、1 键修复与配套 KSU 模块安装
+   │                                                              └─ Actions：kill / am force-stop / pm disable / ksud / 热重启
    ▼
-LSPosed（作用域：系统框架）── HookEntry hook system_server ──▶ /data/system/thermalhunter/stats.json ──▶ 由 root 进程读取
+LSPosed（作用域仅限：android 系统框架 + com.thermalhunter）── HookEntry hook system_server
+   ├─ 唤醒锁 / 闹钟统计 ──▶ /data/system/thermalhunter/stats.json
+   └─ 无注入隐身（App 列表 / ADB 调试状态 / VPN & LinkProperties）◀── roothide.json / vpnhide.json（0600 system:system）
+
+伴随 KSU 模块（thermalhunter_hide）── /data/adb/thermalhunter_hide
+   └─ post-fs-data.sh（含防卡死熔断） / service.sh：安全 resetprop -n、兼容残留清理、SUSFS 路径隐藏、TrickyStore 同步
 ```
 
 - 只有界面可见（或悬浮窗开启且亮屏）时才采样；没有订阅者 60 秒后后台进程自动退出。**本工具自身不会在后台持续耗电。**
+- 隐身与框架级拦截**全部在 `system_server` 内完成**，绝不向银行、支付等受保护应用注入任何 LSPosed 或自定义 Zygisk `.so`；性能剖析（simpleperf）产物也从 `/data/local/tmp/` 迁至 `/data/system/thermalhunter/perf.{data,txt}`（`0700`），避免在全局临时目录遗留检测痕迹。
 - 长时耗电统计直接读取系统自己记录的 batterystats，不需要本工具常驻；后台监测只是每小时（手机醒着时）读一次。
 - 保护名单（`core/Protect.java`）：system_server、zygote、surfaceflinger、lmkd、ksud、lspd、系统界面、vivo 桌面与电源管理组件、root / LSPosed 管理器等。这些对象不允许杀死或停用，防止死机、重启或掉 root。
 
@@ -62,15 +73,17 @@ LSPosed（作用域：系统框架）── HookEntry hook system_server ──�
 
 ```bash
 echo "sdk.dir=/你的/android-sdk" > local.properties
-./gradlew :app:assembleRelease        # 或直接用 Android Studio 打开
-# 产物：app/build/outputs/apk/release/app-release.apk
+sh ksu-module/test_module.sh                           # 运行伴随 KSU 模块 POSIX shell 测试
+./gradlew :app:testDebugUnitTest :app:assembleRelease  # 运行 JVM 单元测试并构建 Release APK 与 KSU 模块
+# APK 产物（内嵌 assets/thermalhunter_hide.zip）：app/build/outputs/apk/release/app-release.apk
+# 独立 KSU 模块产物：app/build/outputs/ksu/ThermalHunter-Hide-<version>.zip
 ```
 
 ## 使用
 
 1. 安装 APK，在 KernelSU 管理器中**给「热源猎手」授予超级用户权限**。
-2. 在 LSPosed 管理器中启用本模块，作用域勾选**系统框架**和**热源猎手**，然后**重启手机**。
-3. 打开 App，红色项为异常，点击可查看详情并操作。
+2. 在 LSPosed 管理器中启用本模块，作用域**仅勾选「系统框架」和「热源猎手」**（切勿将银行、支付等受保护应用加入 LSPosed 作用域），然后重启（或使用 App 内「热重启」）。
+3. 打开 App，在「工具」页进入**「Root 隐身与体检」**可安装配套 KSU 模块 `thermalhunter_hide`、执行 9 项体检与一键修复、配置受保护应用与敏感包隐藏；热源/耗电列表中红色项为异常，点击可查看详情并操作。
 
 ## 判定规则（`core/Analyzer.java`）
 
