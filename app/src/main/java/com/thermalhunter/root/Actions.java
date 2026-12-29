@@ -175,6 +175,10 @@ final class Actions {
     }
 
     JSONObject softReboot() throws Exception {
+        if (Sys.exists("/data/adb/ksud")) {
+            Object[] r = Sys.exec("/data/adb/ksud", "soft-reboot");
+            if ((int) r[0] == 0) return ok(T.k("r_soft_rebooting"));
+        }
         Object[] r = Sys.exec("setprop", "ctl.restart", "zygote");
         return (int) r[0] == 0 ? ok(T.k("r_soft_rebooting")) : fail(String.valueOf(r[1]));
     }

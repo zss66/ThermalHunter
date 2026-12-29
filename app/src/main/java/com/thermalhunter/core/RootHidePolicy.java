@@ -1,11 +1,19 @@
 package com.thermalhunter.core;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -13,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -26,6 +35,8 @@ public final class RootHidePolicy {
             Pattern.compile("^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$");
     private static final Pattern ISO_DATE_PATTERN =
             Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+    private static final Pattern PEM_CERT_PATTERN =
+            Pattern.compile("-----BEGIN CERTIFICATE-----[\\s\\S]*?-----END CERTIFICATE-----");
     private static final List<String> VPN_IFACE_PREFIXES = Arrays.asList(
             "tun", "utun", "ppp", "pptp", "wg", "tailscale", "clash", "sing", "meta", "mihomo"
     );
@@ -77,6 +88,18 @@ public final class RootHidePolicy {
             "io.github.mhmrdd.libxposed.checker",
             "com.dergoogler.mmrl",
             "rikka.appops",
+            "com.chunqiunativecheck",
+            "com.envdetector",
+            "com.rootmyvivo",
+            "io.github.vvb2060.ims.mod",
+            "com.fyl.tiquan.custom",
+            "com.github.nrfr",
+            "com.lerist.fakelocation",
+            "com.rosan.installer.x",
+            "app.morphe.manager",
+            "dev.idroid.panel",
+            "li.songe.gkd",
+            "roro.stellar.manager",
             // Proxy / VPN / packet capture tools
             "com.github.kr328.clash",
             "com.github.kr328.clash.foss",
@@ -85,7 +108,9 @@ public final class RootHidePolicy {
             "io.nekohasekai.sfa",
             "com.v2ray.ang",
             "moe.nb4a",
+            "com.nb4a.throne",
             "com.metacubex.clash.meta",
+            "com.github.metacubex.clash.meta",
             "com.reqable.android",
             "com.guoshi.httpcanary",
             "app.greyshirts.sslcapture"
@@ -182,6 +207,64 @@ public final class RootHidePolicy {
             return false;
         }
         return hiddenPkgs.contains(targetPkg);
+    }
+
+    /**
+     * Resolves {@code appId >= 10000} from {@code packages.list} content where EVERY package
+     * sharing that {@code appId} is in {@code hiddenPkgs} (never including core system packages).
+     * Safe for {@code AppsFilterBase.shouldFilterApplicationUsingCache(callingUid, targetAppId, userId)}.
+     */
+    public static Set<Integer> resolveExclusiveHiddenAppIds(
+            Set<String> hiddenPkgs, String packagesListContent) {
+        if (hiddenPkgs == null || hiddenPkgs.isEmpty()
+                || packagesListContent == null || packagesListContent.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Map<Integer, Boolean> appIdAllHidden = new HashMap<>();
+        for (String raw : packagesListContent.split("\\r?\\n")) {
+            int sp = raw.indexOf(' ');
+            if (sp <= 0) continue;
+            String pkg = raw.substring(0, sp);
+            int sp2 = raw.indexOf(' ', sp + 1);
+            String uidToken = sp2 > sp ? raw.substring(sp + 1, sp2) : raw.substring(sp + 1).trim();
+            int appId;
+            try {
+                appId = Integer.parseInt(uidToken) % PER_USER_RANGE;
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            if (appId < FIRST_APPLICATION_UID) continue;
+            boolean isHidden = !isCoreSystemPkg(pkg) && hiddenPkgs.contains(pkg);
+            Boolean prev = appIdAllHidden.get(appId);
+            appIdAllHidden.put(appId, prev == null ? isHidden : (prev && isHidden));
+        }
+        Set<Integer> out = new HashSet<>();
+        for (Map.Entry<Integer, Boolean> e : appIdAllHidden.entrySet()) {
+            if (Boolean.TRUE.equals(e.getValue())) out.add(e.getKey());
+        }
+        return out.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(out);
+    }
+
+    /** Returns true when AppsFilter cache lookup should hide {@code targetAppId} from {@code callingUid}. */
+    public static boolean shouldFilterAppId(
+            boolean enabled,
+            int callingUid,
+            Set<Integer> targetAppIds,
+            Set<Integer> hiddenAppIds,
+            int targetAppId) {
+        if (!enabled || callingUid < FIRST_APPLICATION_UID || targetAppId < FIRST_APPLICATION_UID) {
+            return false;
+        }
+        if (targetAppIds == null || targetAppIds.isEmpty()
+                || hiddenAppIds == null || hiddenAppIds.isEmpty()) {
+            return false;
+        }
+        int callerAppId = callingUid % PER_USER_RANGE;
+        int normalizedTarget = targetAppId % PER_USER_RANGE;
+        if (normalizedTarget < FIRST_APPLICATION_UID || normalizedTarget == callerAppId) {
+            return false;
+        }
+        return targetAppIds.contains(callerAppId) && hiddenAppIds.contains(normalizedTarget);
     }
 
     /** Filters hidden packages from {@code getPackagesForUid} results, returning null if all are stripped. */
@@ -503,6 +586,45 @@ public final class RootHidePolicy {
             }
         }
         return earliest;
+    }
+
+    /**
+     * Parses X.509 {@code <Certificate>} PEM blocks inside TrickyStore {@code keybox.xml}
+     * (never inspecting private key blocks) and returns the earliest expired UTC date
+     * ({@code YYYY-MM-DD}) strictly before {@code nowEpochMillis}, or {@code null} if all valid.
+     */
+    public static String findExpiredKeyboxCertDate(String keyboxXml, long nowEpochMillis) {
+        if (keyboxXml == null || keyboxXml.isEmpty()) {
+            return null;
+        }
+        CertificateFactory cf;
+        try {
+            cf = CertificateFactory.getInstance("X.509");
+        } catch (Throwable ignored) {
+            return null;
+        }
+        Matcher m = PEM_CERT_PATTERN.matcher(keyboxXml);
+        Date earliestExpired = null;
+        while (m.find()) {
+            String pem = m.group().replaceAll("(?m)^[ \\t]+", "");
+            try {
+                Certificate cert = cf.generateCertificate(
+                        new ByteArrayInputStream(pem.getBytes(StandardCharsets.UTF_8)));
+                if (cert instanceof X509Certificate) {
+                    Date notAfter = ((X509Certificate) cert).getNotAfter();
+                    if (notAfter != null && notAfter.getTime() < nowEpochMillis) {
+                        if (earliestExpired == null || notAfter.before(earliestExpired)) {
+                            earliestExpired = notAfter;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (earliestExpired == null) {
+            return null;
+        }
+        return earliestExpired.toInstant().atZone(ZoneOffset.UTC).toLocalDate().toString();
     }
 
     private static LocalDate parseIsoDate(String s) {

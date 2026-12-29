@@ -21,7 +21,7 @@
 | Root 隐身与体检 | （root）非注入式隐身与诊断中心：在 `system_server` 内置轻量敏感应用列表隐藏（Android 11+，自动避让 HMA-OSS）与 ADB/开发者选项隐藏（`adb_enabled` / `adb_wifi_enabled` / `development_settings_enabled`）；执行 9 项实时体检并支持一键修复（清理兼容修复残留、清理泄露的 LSPosed 作用域、在线 `resetprop -n`、开启 KSU `kernel_umount`/`selinux_hide`、启用/同步 TrickyStore `target.txt` 等） |
 | 配套 KSU 模块 | 内置纯 POSIX Shell、无注入的伴随模块 `thermalhunter_hide`（随 APK `assets/thermalhunter_hide.zip` 打包，支持 App 内 1 键安装并在线应用，CI 同时独立发布 `ThermalHunter-Hide-<version>.zip`）。提供安全 `resetprop -n`、开机自动清理兼容修复残留、非冲突 `ksu_susfs` 路径隐藏、TrickyStore 目标同步及开机卡死熔断保护 |
 | 兼容修复管控 | 对 `/sys/fs/selinux/enforce` 的 bind-mount 兼容修复在启用前增加高风险警告（`mountinfo` 痕迹会导致金融/Google Pay 风控失败，KernelSU 3.x 建议改用官方 `selinux_hide`）；停用时有界卸载并清理 `/data/local/tmp/thermalhunter_compat_enforce`，体检同时检测残留并支持一键卸载清理 |
-| 热重启 | 在设置与「Root 隐身与体检」底部提供热重启（`setprop ctl.restart zygote`），数秒内重载 Zygote 与系统框架，使 LSPosed 作用域清理与框架状态无需冷重启即可生效 |
+| 热重启 | 在设置与「Root 隐身与体检」底部提供热重启（优先 KernelSU 原生 `ksud soft-reboot`，回退 `setprop ctl.restart zygote`），数秒内重载 Zygote 与系统框架，使 LSPosed 作用域清理与配套 KSU 模块无需冷重启即可生效 |
 | 刷新率 | （root/shell）读取屏幕支持的刷新率，一键锁定全局 min/peak，高刷对所有应用统一生效，不再被系统按应用限频 |
 
 ## 界面语言

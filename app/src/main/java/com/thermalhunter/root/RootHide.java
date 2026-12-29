@@ -425,7 +425,7 @@ final class RootHide {
             String enforceDenylist = znctl.get("enforce_denylist");
             String memoryType = znctl.get("memory_type");
             List<String> znNotes = new ArrayList<>();
-            if ("0".equals(enforceDenylist)) znNotes.add("enforce_denylist=0");
+            if (shouldWarnZnEnforceDenylist(ksuFeatures, enforceDenylist)) znNotes.add("enforce_denylist=0");
             if ("0".equals(memoryType)) znNotes.add("memory_type=0");
             if (!znNotes.isEmpty()) {
                 level = "warn";
@@ -441,6 +441,12 @@ final class RootHide {
 
         return makeCheck("ksu_zygisk_stack", level,
                 T.k("r_diag_stack_title"), detail.toString(), fixAction, fixLabel, false);
+    }
+
+    static boolean shouldWarnZnEnforceDenylist(Map<String, Integer> ksuFeatures, String enforceDenylist) {
+        if (!"0".equals(enforceDenylist)) return false;
+        Integer umount = ksuFeatures != null ? ksuFeatures.get("kernel_umount") : null;
+        return umount == null || umount != 1;
     }
 
     static boolean shouldResetBuildTags(String cur) {
@@ -567,6 +573,13 @@ final class RootHide {
         if (!Sys.exists(TRICKY_KEYBOX)) {
             return makeCheck("trickystore", "bad",
                     T.k("r_diag_tricky_title"), T.k("r_diag_tricky_no_keybox"), "", "", false);
+        }
+        String expiredDate = RootHidePolicy.findExpiredKeyboxCertDate(
+                Sys.readAll(TRICKY_KEYBOX, 256 * 1024), System.currentTimeMillis());
+        if (expiredDate != null) {
+            return makeCheck("trickystore", "bad",
+                    T.k("r_diag_tricky_title"), T.k("r_diag_tricky_keybox_expired", expiredDate),
+                    "", "", false);
         }
         String existingTargets = Sys.readAll(TRICKY_TARGET, 256 * 1024);
         List<String> desired = buildTrickyDesiredEntries(targets, installedPkgs);

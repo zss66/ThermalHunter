@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.IBinder;
 import android.os.SystemClock;
 
@@ -112,19 +113,22 @@ public class HookEntry implements IXposedHookLoadPackage {
 
     private static final class RootHideState {
         static final RootHideState EMPTY = new RootHideState(
-                false, false, Collections.emptySet(), Collections.emptySet());
+                false, false, Collections.emptySet(), Collections.emptySet(), Collections.emptySet());
 
         final boolean appListHide;
         final boolean debugHide;
         final Set<Integer> targetAppIds;
         final Set<String> hiddenPkgs;
+        final Set<Integer> hiddenAppIds;
 
         RootHideState(boolean appListHide, boolean debugHide,
-                      Set<Integer> targetAppIds, Set<String> hiddenPkgs) {
+                      Set<Integer> targetAppIds, Set<String> hiddenPkgs,
+                      Set<Integer> hiddenAppIds) {
             this.appListHide = appListHide;
             this.debugHide = debugHide;
             this.targetAppIds = targetAppIds;
             this.hiddenPkgs = hiddenPkgs;
+            this.hiddenAppIds = hiddenAppIds;
         }
     }
 
@@ -600,6 +604,15 @@ public class HookEntry implements IXposedHookLoadPackage {
         return resolveAppIds(parseStringArray(arr), pkgList);
     }
 
+    private static String readLinesFile(File f) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line).append('\n');
+        }
+        return sb.toString();
+    }
+
     private static RootHideState loadRootHideState(File cfg, File pkgList) throws Exception {
         if (cfg == null || !cfg.exists()) return RootHideState.EMPTY;
         JSONObject o = new JSONObject(readTextFile(cfg));
@@ -608,7 +621,9 @@ public class HookEntry implements IXposedHookLoadPackage {
         Set<String> targets = parseStringArray(o.optJSONArray("targets"));
         Set<String> hiddenPkgs = parseStringArray(o.optJSONArray("hiddenPkgs"));
         Set<Integer> targetAppIds = resolveAppIds(targets, pkgList);
-        return new RootHideState(appListHide, debugHide, targetAppIds, hiddenPkgs);
+        String pkgListText = (pkgList != null && pkgList.exists()) ? readLinesFile(pkgList) : "";
+        Set<Integer> hiddenAppIds = RootHidePolicy.resolveExclusiveHiddenAppIds(hiddenPkgs, pkgListText);
+        return new RootHideState(appListHide, debugHide, targetAppIds, hiddenPkgs, hiddenAppIds);
     }
 
     // ---------------------------------------------------------------- 应用列表隐身 (API 30+)
@@ -671,19 +686,102 @@ public class HookEntry implements IXposedHookLoadPackage {
                 }
             };
 
-            int count = 0;
+            // Android 13-16 优先 hook ComputerEngine.shouldFilterApplication(PackageStateInternal, int, ...)
+            // 以及 AppsFilterBase.shouldFilterApplicationUsingCache / shouldFilterApplicationInternal：
+            // 1) 覆盖 getInstalledPackages / getInstalledApplications / getPackageInfo / queryIntentActivities(含 applyPostResolutionFilter)
+            // 2) 不与 HMA-OSS (独立 Zygisk LSPlant hook AppsFilterBase.shouldFilterApplication) 发生方法级覆盖冲突
+            int ceCount = 0;
+            Class<?> ceCls = XposedHelpers.findClassIfExists("com.android.server.pm.ComputerEngine", cl);
+            if (ceCls != null) {
+                Method bestCe = findDeepestComputerEngineFilterMethod(ceCls);
+                if (bestCe != null) {
+                    Class<?>[] pt = bestCe.getParameterTypes();
+                    Object[] sig = new Object[pt.length + 1];
+                    System.arraycopy(pt, 0, sig, 0, pt.length);
+                    sig[pt.length] = new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                RootHideState st = rootHideState();
+                                if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+                                    return;
+                                }
+                                if (param.args.length < 2 || param.args[0] == null
+                                        || !(param.args[1] instanceof Integer)) {
+                                    return;
+                                }
+                                Object targetSetting = param.args[0];
+                                int callingUid = (Integer) param.args[1];
+                                String targetPkg = extractPkgName(targetSetting);
+                                if (targetPkg == null || targetPkg.isEmpty()) return;
+                                int targetAppId = extractAppId(targetSetting);
+                                if (RootHidePolicy.shouldFilterPackage(
+                                        st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs,
+                                        targetPkg, targetAppId)) {
+                                    param.setResult(Boolean.TRUE);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    };
+                    XposedHelpers.findAndHookMethod("com.android.server.pm.ComputerEngine", cl,
+                            "shouldFilterApplication", sig);
+                    ceCount = 1;
+                }
+            }
+
+            int cacheCount = 0;
+            int internalCount = 0;
             Class<?> base = XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilterBase", cl);
-            if (base == null) {
-                base = XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilter", cl);
+            if (base != null) {
+                if (hasDeclaredNonAbstractMethod(base, "shouldFilterApplicationUsingCache")) {
+                    cacheCount = XposedBridge.hookAllMethods(base, "shouldFilterApplicationUsingCache",
+                            new XC_MethodHook() {
+                                @Override
+                                protected void beforeHookedMethod(MethodHookParam param) {
+                                    try {
+                                        RootHideState st = rootHideState();
+                                        if (!st.appListHide || st.targetAppIds.isEmpty()
+                                                || st.hiddenAppIds.isEmpty()) {
+                                            return;
+                                        }
+                                        if (param.args.length < 2
+                                                || !(param.args[0] instanceof Integer)
+                                                || !(param.args[1] instanceof Integer)) {
+                                            return;
+                                        }
+                                        int callingUid = (Integer) param.args[0];
+                                        int targetAppId = (Integer) param.args[1];
+                                        if (RootHidePolicy.shouldFilterAppId(
+                                                st.appListHide, callingUid, st.targetAppIds,
+                                                st.hiddenAppIds, targetAppId)) {
+                                            param.setResult(Boolean.TRUE);
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }).size();
+                }
+                if (hasDeclaredNonAbstractMethod(base, "shouldFilterApplicationInternal")) {
+                    internalCount = XposedBridge.hookAllMethods(base, "shouldFilterApplicationInternal",
+                            filterHook).size();
+                }
             }
-            if (base != null && hasDeclaredNonAbstractMethod(base, "shouldFilterApplication")) {
-                count += XposedBridge.hookAllMethods(base, "shouldFilterApplication", filterHook).size();
+
+            int legacyCount = 0;
+            if (ceCount == 0 && cacheCount == 0 && internalCount == 0) {
+                Class<?> af = base != null ? base
+                        : XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilter", cl);
+                if (af != null && hasDeclaredNonAbstractMethod(af, "shouldFilterApplication")) {
+                    legacyCount += XposedBridge.hookAllMethods(af, "shouldFilterApplication", filterHook).size();
+                }
+                Class<?> impl = XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilterImpl", cl);
+                if (impl != null && impl != af && hasDeclaredNonAbstractMethod(impl, "shouldFilterApplication")) {
+                    legacyCount += XposedBridge.hookAllMethods(impl, "shouldFilterApplication", filterHook).size();
+                }
             }
-            Class<?> impl = XposedHelpers.findClassIfExists("com.android.server.pm.AppsFilterImpl", cl);
-            if (impl != null && impl != base && hasDeclaredNonAbstractMethod(impl, "shouldFilterApplication")) {
-                count += XposedBridge.hookAllMethods(impl, "shouldFilterApplication", filterHook).size();
-            }
-            XposedBridge.log(TAG + "applist-hide shouldFilterApplication hooks=" + count);
+            XposedBridge.log(TAG + "applist-hide hooks ce=" + ceCount
+                    + " cache=" + cacheCount + " internal=" + internalCount + " legacy=" + legacyCount);
         } catch (Throwable t) {
             XposedBridge.log(TAG + "applist-hide AppsFilter hook failed: " + t);
         }
@@ -782,6 +880,23 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
     }
 
+    private static Method findDeepestComputerEngineFilterMethod(Class<?> ceCls) {
+        Method best = null;
+        for (Method m : ceCls.getDeclaredMethods()) {
+            if (!"shouldFilterApplication".equals(m.getName())
+                    || Modifier.isAbstract(m.getModifiers())) {
+                continue;
+            }
+            Class<?>[] pt = m.getParameterTypes();
+            if (pt.length < 2 || pt[1] != int.class) continue;
+            if (pt[0].getSimpleName().contains("SharedUser")) continue;
+            if (best == null || pt.length > best.getParameterTypes().length) {
+                best = m;
+            }
+        }
+        return best;
+    }
+
     private static boolean hasDeclaredNonAbstractMethod(Class<?> cls, String name) {
         for (Method m : cls.getDeclaredMethods()) {
             if (name.equals(m.getName()) && !Modifier.isAbstract(m.getModifiers())) {
@@ -828,6 +943,98 @@ public class HookEntry implements IXposedHookLoadPackage {
     // ---------------------------------------------------------------- ADB / 开发者选项隐身
 
     private static void hookSettingsDebugHide(ClassLoader cl) {
+        // API 29+ 优先 hook ContentProvider.call(String,String,String,Bundle) 与
+        // ContentProvider.query(Uri,String[],Bundle,CancellationSignal)：
+        // SettingsProvider 直接继承这两个 4 参方法，而 HMA-OSS 只 hook ContentProvider$Transport，
+        // 在 ContentProvider 层拦截可彻底避免被 HMA-OSS 的独立 LSPlant 实例覆盖。
+        int cpCall = 0;
+        int cpQuery = 0;
+        try {
+            Class<?> cp = XposedHelpers.findClassIfExists("android.content.ContentProvider", cl);
+            if (cp != null && Build.VERSION.SDK_INT >= 29) {
+                try {
+                    XposedHelpers.findAndHookMethod("android.content.ContentProvider", cl, "call",
+                            String.class, String.class, String.class, Bundle.class,
+                            new XC_MethodHook() {
+                                @Override
+                                protected void beforeHookedMethod(MethodHookParam param) {
+                                    try {
+                                        if (!isSettingsProvider(param.thisObject)) return;
+                                        RootHideState st = rootHideState();
+                                        if (!st.debugHide || st.targetAppIds.isEmpty()) return;
+                                        int callingUid = Binder.getCallingUid();
+                                        if (callingUid < 10000
+                                                || !st.targetAppIds.contains(callingUid % 100000)) {
+                                            return;
+                                        }
+                                        Object methodObj = param.args[1];
+                                        Object argObj = param.args[2];
+                                        if (!(methodObj instanceof String) || !(argObj instanceof String)) {
+                                            return;
+                                        }
+                                        String table = settingsTableFromCallMethod((String) methodObj);
+                                        if (table == null) return;
+                                        String spoofed = RootHidePolicy.spoofSettingValue(
+                                                true, table, (String) argObj);
+                                        if (spoofed == null) return;
+                                        Bundle b = new Bundle();
+                                        b.putString("value", spoofed);
+                                        param.setResult(b);
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            });
+                    cpCall = 1;
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + "debug-hide ContentProvider.call failed: " + t);
+                }
+                try {
+                    XposedHelpers.findAndHookMethod("android.content.ContentProvider", cl, "query",
+                            Uri.class, String[].class, Bundle.class, CancellationSignal.class,
+                            new XC_MethodHook() {
+                                @Override
+                                protected void beforeHookedMethod(MethodHookParam param) {
+                                    try {
+                                        if (!isSettingsProvider(param.thisObject)) return;
+                                        RootHideState st = rootHideState();
+                                        if (!st.debugHide || st.targetAppIds.isEmpty()) return;
+                                        int callingUid = Binder.getCallingUid();
+                                        if (callingUid < 10000
+                                                || !st.targetAppIds.contains(callingUid % 100000)) {
+                                            return;
+                                        }
+                                        Object uriObj = param.args[0];
+                                        if (!(uriObj instanceof Uri)) return;
+                                        Uri uri = (Uri) uriObj;
+                                        if (!"settings".equals(uri.getAuthority())) return;
+                                        List<String> segs = uri.getPathSegments();
+                                        if (segs == null || segs.size() != 2) return;
+                                        String key = segs.get(1);
+                                        String spoofed = RootHidePolicy.spoofSettingValue(
+                                                true, segs.get(0), key);
+                                        if (spoofed == null) return;
+                                        String[] proj = param.args[1] instanceof String[]
+                                                ? (String[]) param.args[1] : null;
+                                        param.setResult(buildSettingsCursor(proj, key, spoofed));
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            });
+                    cpQuery = 1;
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + "debug-hide ContentProvider.query failed: " + t);
+                }
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "debug-hide ContentProvider hook failed: " + t);
+        }
+
+        if (cpCall > 0 || cpQuery > 0) {
+            XposedBridge.log(TAG + "debug-hide ContentProvider hooks call=" + cpCall + " query=" + cpQuery);
+            return;
+        }
+
+        // Legacy fallback when ContentProvider 4-arg methods are unavailable
         try {
             Class<?> transport = XposedHelpers.findClassIfExists(
                     "android.content.ContentProvider$Transport", cl);
@@ -851,15 +1058,8 @@ public class HookEntry implements IXposedHookLoadPackage {
                                 for (int i = 1; i + 1 < param.args.length; i++) {
                                     Object methodObj = param.args[i];
                                     if (!(methodObj instanceof String)) continue;
-                                    String method = (String) methodObj;
-                                    String table;
-                                    if ("GET_global".equals(method)) {
-                                        table = "global";
-                                    } else if ("GET_secure".equals(method)) {
-                                        table = "secure";
-                                    } else {
-                                        continue;
-                                    }
+                                    String table = settingsTableFromCallMethod((String) methodObj);
+                                    if (table == null) continue;
                                     if (i >= 2) {
                                         if (!"settings".equals(param.args[i - 1])) return;
                                     } else if (!isSettingsProviderTransport(param.thisObject)) {
@@ -914,9 +1114,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                                     } catch (Throwable ignored) {
                                     }
                                 }
-                                MatrixCursor mc = new MatrixCursor(new String[]{"name", "value"});
-                                mc.addRow(new Object[]{key, spoofed});
-                                param.setResult(mc);
+                                param.setResult(buildSettingsCursor(null, key, spoofed));
                             } catch (Throwable ignored) {
                             }
                         }
@@ -927,11 +1125,36 @@ public class HookEntry implements IXposedHookLoadPackage {
         }
     }
 
+    private static String settingsTableFromCallMethod(String method) {
+        if ("GET_global".equals(method)) return "global";
+        if ("GET_secure".equals(method)) return "secure";
+        return null;
+    }
+
+    private static MatrixCursor buildSettingsCursor(String[] projection, String key, String value) {
+        String[] cols = (projection != null && projection.length > 0)
+                ? projection : new String[]{"name", "value"};
+        MatrixCursor mc = new MatrixCursor(cols, 1);
+        Object[] row = new Object[cols.length];
+        for (int i = 0; i < cols.length; i++) {
+            String col = cols[i];
+            if ("name".equals(col)) row[i] = key;
+            else if ("value".equals(col)) row[i] = value;
+            else if ("_id".equals(col)) row[i] = 1;
+        }
+        mc.addRow(row);
+        return mc;
+    }
+
+    private static boolean isSettingsProvider(Object provider) {
+        return provider != null && provider.getClass().getName().contains("SettingsProvider");
+    }
+
     private static boolean isSettingsProviderTransport(Object transport) {
         if (transport == null) return false;
         try {
             Object outer = XposedHelpers.getObjectField(transport, "this$0");
-            return outer != null && outer.getClass().getName().contains("SettingsProvider");
+            return isSettingsProvider(outer);
         } catch (Throwable ignored) {
             return false;
         }

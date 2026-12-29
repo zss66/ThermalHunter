@@ -583,6 +583,7 @@
     <string name="r_diag_tricky_disabled">TrickyStore は導入済みですが無効です</string>
     <string name="r_diag_tricky_missing_targets">target.txt に %1$s 件の対象項目が不足しています</string>
     <string name="r_diag_tricky_no_keybox">/data/adb/tricky_store/keybox.xml が見つかりません</string>
+    <string name="r_diag_tricky_keybox_expired">keybox.xml の証明書が期限切れです（%1$s）。Google Pay / Strong 認証のため更新してください</string>
     <string name="r_diag_tricky_not_installed">TrickyStore モジュールは未導入です</string>
     <string name="r_diag_tricky_ok">TrickyStore は有効で target.txt も最新です</string>
     <string name="r_diag_tricky_patch_stale">security_patch.txt がシステムのパッチレベル（%1$s）より古いです</string>

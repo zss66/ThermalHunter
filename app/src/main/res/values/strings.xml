@@ -583,6 +583,7 @@
     <string name="r_diag_tricky_disabled">TrickyStore is installed but disabled</string>
     <string name="r_diag_tricky_missing_targets">%1$s target entries are missing from target.txt</string>
     <string name="r_diag_tricky_no_keybox">Missing /data/adb/tricky_store/keybox.xml</string>
+    <string name="r_diag_tricky_keybox_expired">keybox.xml certificate expired (%1$s); refresh keybox for Google Pay / Strong Integrity</string>
     <string name="r_diag_tricky_not_installed">TrickyStore module is not installed</string>
     <string name="r_diag_tricky_ok">TrickyStore is active and target.txt is up to date</string>
     <string name="r_diag_tricky_patch_stale">security_patch.txt is older than system patch level (%1$s)</string>

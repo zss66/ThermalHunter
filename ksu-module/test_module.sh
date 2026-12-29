@@ -529,8 +529,9 @@ assert_file_missing "$S9/data/.booting" "customize.sh removes stale .booting aft
 assert_mode "$S9/data/status.json" "600" "customize.sh sets status.json mode 600"
 assert_mode "$S9/data/config.conf" "600" "customize.sh keeps config.conf mode 600"
 assert_mode "$S9/data/targets.list" "600" "customize.sh keeps targets.list mode 600"
+CUR_VC=$(sed -n 's/^versionCode=//p' "$S9/mod/module.prop" | head -n 1)
 assert_json "$S9/data/status.json" \
-    "d['safeMode'] is False and d['postFsRan'] is False and d['serviceRan'] is False and d['propsModified'] == [] and d['moduleVersionCode'] == 22" \
+    "d['safeMode'] is False and d['postFsRan'] is False and d['serviceRan'] is False and d['propsModified'] == [] and d['moduleVersionCode'] == ${CUR_VC}" \
     "customize.sh resets status.json safeMode to false with current versionCode"
 if grep -Fxq 'TRICKY_SYNC=1' "$S9/data/config.conf" \
     && grep -Fxq 'SPOOF_DEBUG_PROPS=1' "$S9/data/config.conf"; then

@@ -583,6 +583,7 @@
     <string name="r_diag_tricky_disabled">已安裝 TrickyStore，但目前處於停用狀態</string>
     <string name="r_diag_tricky_missing_targets">target.txt 缺少 %1$s 條保護目標或 Google Pay 條目</string>
     <string name="r_diag_tricky_no_keybox">缺少 /data/adb/tricky_store/keybox.xml</string>
+    <string name="r_diag_tricky_keybox_expired">keybox.xml 憑證已於 %1$s 過期，需更新 keybox 以通過 Google Pay / Strong 驗證</string>
     <string name="r_diag_tricky_not_installed">未安裝 TrickyStore 模組</string>
     <string name="r_diag_tricky_ok">TrickyStore 已啟用且 target.txt 已同步</string>
     <string name="r_diag_tricky_patch_stale">security_patch.txt 落後於系統安全修補日期（%1$s）</string>

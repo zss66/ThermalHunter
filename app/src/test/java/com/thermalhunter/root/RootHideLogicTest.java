@@ -252,6 +252,19 @@ public class RootHideLogicTest {
         assertFalse(userdebugCheck.getString("fixLabel").isEmpty());
     }
 
+    @Test
+    public void shouldWarnZnEnforceDenylistSkipsWarningWhenKsuKernelUmountActive() {
+        Map<String, Integer> umountOn = Collections.singletonMap("kernel_umount", 1);
+        Map<String, Integer> umountOff = Collections.singletonMap("kernel_umount", 0);
+        Map<String, Integer> noKsu = Collections.emptyMap();
+
+        assertFalse(RootHide.shouldWarnZnEnforceDenylist(umountOn, "0"));
+        assertTrue(RootHide.shouldWarnZnEnforceDenylist(umountOff, "0"));
+        assertTrue(RootHide.shouldWarnZnEnforceDenylist(noKsu, "0"));
+        assertFalse(RootHide.shouldWarnZnEnforceDenylist(noKsu, "1"));
+        assertFalse(RootHide.shouldWarnZnEnforceDenylist(noKsu, null));
+    }
+
     private static Set<String> jsonArrayToSet(JSONArray arr) {
         Set<String> out = new HashSet<>();
         if (arr == null) return out;

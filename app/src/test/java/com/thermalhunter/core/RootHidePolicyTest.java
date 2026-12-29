@@ -340,4 +340,106 @@ public class RootHidePolicyTest {
         assertFalse(RootHidePolicy.isSecurityPatchStale("all=2026-02-30", "2026-10-01"));
         assertFalse(RootHidePolicy.isSecurityPatchStale("all=2026-06-05", ""));
     }
+
+    @Test
+    public void knownSensitivePkgsIncludesObservedRootAndProxyTools() {
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.github.metacubex.clash.meta"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.rootmyvivo"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("io.github.vvb2060.ims.mod"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.chunqiunativecheck"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.envdetector"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.nb4a.throne"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.fyl.tiquan.custom"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.github.nrfr"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.lerist.fakelocation"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.rosan.installer.x"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("app.morphe.manager"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("dev.idroid.panel"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("li.songe.gkd"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("roro.stellar.manager"));
+    }
+
+    @Test
+    public void resolveExclusiveHiddenAppIdsExcludesSharedNonHiddenAndSystemUids() {
+        String packagesList = ""
+                + "android 1000 0 /data/system platform\n"
+                + "com.thermalhunter 10510 0 /data/user/0/com.thermalhunter default\n"
+                + "me.weishu.kernelsu 110538 0 /data/user/1/me.weishu.kernelsu default\n"
+                + "com.shared.hidden 10600 0 /data/user/0/com.shared.hidden default\n"
+                + "com.shared.normal 10600 0 /data/user/0/com.shared.normal default\n"
+                + "com.pair.a 10601 0 /data/user/0/com.pair.a default\n"
+                + "com.pair.b 10601 0 /data/user/0/com.pair.b default\n"
+                + "com.zhongan.ibank 10465 0 /data/user/0/com.zhongan.ibank default\n";
+
+        Set<String> hidden = new HashSet<>(Arrays.asList(
+                "android",
+                "com.thermalhunter",
+                "me.weishu.kernelsu",
+                "com.shared.hidden",
+                "com.pair.a",
+                "com.pair.b"
+        ));
+
+        Set<Integer> appIds = RootHidePolicy.resolveExclusiveHiddenAppIds(hidden, packagesList);
+        assertTrue(appIds.contains(10510));
+        assertTrue(appIds.contains(10538));
+        assertTrue(appIds.contains(10601));
+        assertFalse(appIds.contains(1000));
+        assertFalse(appIds.contains(10600));
+        assertFalse(appIds.contains(10465));
+    }
+
+    @Test
+    public void shouldFilterAppIdRespectsGuardsAndMultiUser() {
+        Set<Integer> targets = Collections.singleton(10465);
+        Set<Integer> hiddenAppIds = new HashSet<>(Arrays.asList(10538, 1000));
+
+        assertTrue(RootHidePolicy.shouldFilterAppId(true, 10465, targets, hiddenAppIds, 10538));
+        assertTrue(RootHidePolicy.shouldFilterAppId(true, 110465, targets, hiddenAppIds, 10538));
+        assertTrue(RootHidePolicy.shouldFilterAppId(true, 10465, targets, hiddenAppIds, 110538));
+
+        // Disabled -> never filter
+        assertFalse(RootHidePolicy.shouldFilterAppId(false, 10465, targets, hiddenAppIds, 10538));
+        // System caller or system target -> never filter
+        assertFalse(RootHidePolicy.shouldFilterAppId(true, 1000, targets, hiddenAppIds, 10538));
+        assertFalse(RootHidePolicy.shouldFilterAppId(true, 10465, targets, hiddenAppIds, 1000));
+        // Self-query -> never filter even if caller's appId were in hiddenAppIds
+        assertFalse(RootHidePolicy.shouldFilterAppId(true, 10465, targets, Collections.singleton(10465), 10465));
+        assertFalse(RootHidePolicy.shouldFilterAppId(true, 110465, targets, Collections.singleton(10465), 10465));
+        // Non-target caller / non-hidden target -> never filter
+        assertFalse(RootHidePolicy.shouldFilterAppId(true, 10999, targets, hiddenAppIds, 10538));
+        assertFalse(RootHidePolicy.shouldFilterAppId(true, 10465, targets, hiddenAppIds, 10777));
+    }
+
+    @Test
+    public void findExpiredKeyboxCertDateDetectsExpiredAndValidCerts() {
+        // Test self-signed public cert with notAfter = 2027-01-28T07:02:16Z
+        String keyboxXml = "<AndroidAttestation><Keybox><Key algorithm=\"ecdsa\"><CertificateChain>"
+                + "<Certificate format=\"pem\">\n"
+                + "-----BEGIN CERTIFICATE-----\n"
+                + "MIIBhzCCAS2gAwIBAgIUC9f6VwZ2R2934PbFFN/pGYDpvpswCgYIKoZIzj0EAwIw\n"
+                + "GTEXMBUGA1UEAwwOVGVzdEtleWJveENlcnQwHhcNMjYxMjI5MDcwMjE2WhcNMjcw\n"
+                + "MTI4MDcwMjE2WjAZMRcwFQYDVQQDDA5UZXN0S2V5Ym94Q2VydDBZMBMGByqGSM49\n"
+                + "AgEGCCqGSM49AwEHA0IABJrQZ7pLabhS6Avyb53Cr8AfAx7AJvsyKAetZg965psg\n"
+                + "XDUJtbDCGNgNAlFVSIqKzTFBQrK99floohAZzZ9KbcmjUzBRMB0GA1UdDgQWBBTI\n"
+                + "QpvBOYRVjJTDUh0M9Y3ourv1cTAfBgNVHSMEGDAWgBTIQpvBOYRVjJTDUh0M9Y3o\n"
+                + "urv1cTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQC8Xxf2NAXh\n"
+                + "DJT8w5J6VPTzzzgWa/r0VmUJ0VJ5GfOavgIgIyLVLPZyOmOa9pI2UH7IouMtgd4t\n"
+                + "BEyr3ofk8OnWgaE=\n"
+                + "-----END CERTIFICATE-----\n"
+                + "</Certificate></CertificateChain></Key></Keybox></AndroidAttestation>";
+
+        // 2027-01-01T00:00:00Z -> still valid
+        long beforeExpiry = java.time.Instant.parse("2027-01-01T00:00:00Z").toEpochMilli();
+        assertNull(RootHidePolicy.findExpiredKeyboxCertDate(keyboxXml, beforeExpiry));
+
+        // 2027-02-01T00:00:00Z -> expired on 2027-01-28
+        long afterExpiry = java.time.Instant.parse("2027-02-01T00:00:00Z").toEpochMilli();
+        assertEquals("2027-01-28", RootHidePolicy.findExpiredKeyboxCertDate(keyboxXml, afterExpiry));
+
+        // Null / empty / invalid XML -> null (fail-open)
+        assertNull(RootHidePolicy.findExpiredKeyboxCertDate(null, afterExpiry));
+        assertNull(RootHidePolicy.findExpiredKeyboxCertDate("", afterExpiry));
+        assertNull(RootHidePolicy.findExpiredKeyboxCertDate("<Keybox>bad</Keybox>", afterExpiry));
+    }
 }
