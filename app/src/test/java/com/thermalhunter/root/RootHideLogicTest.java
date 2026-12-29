@@ -1,5 +1,7 @@
 package com.thermalhunter.root;
 
+import com.thermalhunter.core.RootHidePolicy;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -165,6 +167,34 @@ public class RootHideLogicTest {
         assertTrue(cfg.optBoolean("debugHide"));
         Set<String> hidden = jsonArrayToSet(cfg.optJSONArray("hiddenPkgs"));
         assertEquals(Collections.singleton("com.thermalhunter"), hidden);
+    }
+
+    @Test
+    public void buildTrickyDesiredEntriesPrioritizesGooglePayBangSuffixes() {
+        Set<String> targets = new LinkedHashSet<>(Arrays.asList(
+                "com.google.android.gms",
+                "com.google.android.gsf",
+                "com.android.vending",
+                "com.icbc"
+        ));
+        Set<String> installed = new HashSet<>(Arrays.asList(
+                "com.google.android.gms",
+                "com.google.android.gsf",
+                "com.android.vending",
+                "com.icbc"
+        ));
+
+        List<String> desired = RootHide.buildTrickyDesiredEntries(targets, installed);
+        RootHidePolicy.MergeResult merged = RootHidePolicy.mergeTrickyTargets("", desired);
+
+        assertEquals(4, merged.added);
+        assertEquals(
+                "com.google.android.gms!\n"
+                        + "com.google.android.gsf!\n"
+                        + "com.android.vending!\n"
+                        + "com.icbc\n",
+                merged.content
+        );
     }
 
     private static Set<String> jsonArrayToSet(JSONArray arr) {

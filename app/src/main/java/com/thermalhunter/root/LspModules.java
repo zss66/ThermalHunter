@@ -332,15 +332,21 @@ final class LspModules {
                 }
             }
 
-            boolean isWal = false;
-            try (Cursor c = db.rawQuery("PRAGMA journal_mode", null)) {
-                if (c.moveToFirst() && "wal".equalsIgnoreCase(c.getString(0))) {
-                    isWal = true;
-                }
-            }
-            if (isWal) {
-                try (Cursor c = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
-                    c.moveToFirst();
+            if (res.removed > 0) {
+                try {
+                    boolean isWal = false;
+                    try (Cursor c = db.rawQuery("PRAGMA journal_mode", null)) {
+                        if (c.moveToFirst() && "wal".equalsIgnoreCase(c.getString(0))) {
+                            isWal = true;
+                        }
+                    }
+                    if (isWal) {
+                        try (Cursor c = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                            c.moveToFirst();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Deletion transaction already committed; don't overwrite success with checkpoint failure.
                 }
             }
         } catch (Throwable e) {

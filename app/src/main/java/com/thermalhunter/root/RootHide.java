@@ -289,12 +289,23 @@ final class RootHide {
         boolean residue = Sys.exists(COMPAT_SRC);
         Integer selinuxHide = ksuFeatures.get("selinux_hide");
 
-        if (mounted || (enforce != null && !enforce.isEmpty() && !"1".equals(enforce))) {
+        if (mounted) {
             String val = enforce == null || enforce.isEmpty() ? "?" : enforce;
             return makeCheck("selinux_compat", "bad",
                     T.k("r_diag_selinux_title"),
                     T.k("r_diag_selinux_mounted", val),
                     "HIDE_FIX_COMPAT_CLEAN", T.k("r_fix_compat_clean"), false);
+        }
+        if (enforce != null && !enforce.isEmpty() && !"1".equals(enforce)) {
+            String detail = residue
+                    ? T.k("r_diag_selinux_permissive", enforce) + "\n" + T.k("r_diag_selinux_residue")
+                    : T.k("r_diag_selinux_permissive", enforce);
+            return makeCheck("selinux_compat", "bad",
+                    T.k("r_diag_selinux_title"),
+                    detail,
+                    residue ? "HIDE_FIX_COMPAT_CLEAN" : "",
+                    residue ? T.k("r_fix_compat_clean") : "",
+                    false);
         }
         if (residue) {
             return makeCheck("selinux_compat", "warn",
@@ -1072,15 +1083,17 @@ final class RootHide {
         return found;
     }
 
-    private static List<String> buildTrickyDesiredEntries(Set<String> targets, Set<String> installedPkgs) {
+    static List<String> buildTrickyDesiredEntries(Set<String> targets, Set<String> installedPkgs) {
         List<String> desired = new ArrayList<>();
-        if (targets != null) desired.addAll(targets);
-        for (String entry : RootHidePolicy.GOOGLE_PAY_TRICKY_ENTRIES) {
-            String base = entry.endsWith("!") || entry.endsWith("?")
-                    ? entry.substring(0, entry.length() - 1)
-                    : entry;
-            if (installedPkgs.contains(base)) desired.add(entry);
+        if (installedPkgs != null) {
+            for (String entry : RootHidePolicy.GOOGLE_PAY_TRICKY_ENTRIES) {
+                String base = entry.endsWith("!") || entry.endsWith("?")
+                        ? entry.substring(0, entry.length() - 1)
+                        : entry;
+                if (installedPkgs.contains(base)) desired.add(entry);
+            }
         }
+        if (targets != null) desired.addAll(targets);
         return desired;
     }
 
