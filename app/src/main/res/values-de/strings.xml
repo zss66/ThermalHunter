@@ -651,4 +651,7 @@
     <string name="set_sec_general">Allgemein</string>
     <string name="set_sec_monitor">Überwachung &amp; Analyse</string>
     <string name="set_sec_about">Über</string>
+    <string name="hide_passed_checks">Bestandene Prüfungen</string>
+    <string name="hide_count_items">%1$d</string>
+    <string name="hide_pkgs_n">%1$d Pakete</string>
 </resources>

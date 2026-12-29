@@ -651,4 +651,7 @@
     <string name="set_sec_general">General</string>
     <string name="set_sec_monitor">Monitoring &amp; analysis</string>
     <string name="set_sec_about">About</string>
+    <string name="hide_passed_checks">Passed checks</string>
+    <string name="hide_count_items">%1$d</string>
+    <string name="hide_pkgs_n">%1$d pkgs</string>
 </resources>

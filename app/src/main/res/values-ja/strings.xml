@@ -651,4 +651,7 @@
     <string name="set_sec_general">一般</string>
     <string name="set_sec_monitor">監視と分析</string>
     <string name="set_sec_about">このアプリについて</string>
+    <string name="hide_passed_checks">正常な項目</string>
+    <string name="hide_count_items">%1$d 件</string>
+    <string name="hide_pkgs_n">%1$d 件</string>
 </resources>

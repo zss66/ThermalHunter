@@ -651,4 +651,7 @@
     <string name="set_sec_general">一般</string>
     <string name="set_sec_monitor">監測與分析</string>
     <string name="set_sec_about">關於</string>
+    <string name="hide_passed_checks">已通過檢查</string>
+    <string name="hide_count_items">%1$d 項</string>
+    <string name="hide_pkgs_n">%1$d 個套件</string>
 </resources>

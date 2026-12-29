@@ -1,11 +1,16 @@
 package com.thermalhunter.ui;
 
 import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -105,15 +110,22 @@ final class RootHideUi {
 
         content = u.col();
         sheet = new Sheet(activity, u)
+                .groupedSurface()
+                .horizontalActions()
                 .title(L.s(R.string.hide_title), L.s(R.string.hide_sheet_sub))
-                .add(content, Ui.lp(-1, -2, 0, u.dp(10), 0, 0))
+                .add(content, new LinearLayout.LayoutParams(-1, -2))
+                .action(L.s(R.string.hide_refresh), Sheet.NORMAL, false, () -> {
+                    if (busy || isStale(sid)) return;
+                    busy = true;
+                    activity.snack(L.s(R.string.hide_diag_loading), true);
+                    refreshDiag(sid);
+                })
                 .action(L.s(R.string.soft_reboot_footer), Sheet.DANGER, () ->
                         activity.confirm(
                                 L.s(R.string.soft_reboot_confirm),
                                 L.s(R.string.soft_reboot_msg),
                                 L.s(R.string.soft_reboot),
                                 () -> activity.run("SOFT_REBOOT")))
-                .action(L.s(R.string.close), Sheet.NORMAL, null)
                 .onDismiss(() -> {
                     sessionId++;
                     sheetOpen = false;
@@ -195,37 +207,54 @@ final class RootHideUi {
         int ok = summary == null ? 0 : summary.optInt("ok");
         boolean hmaActive = diag.optBoolean("hmaActive", false);
 
-        // Header status pill + Refresh button
-        LinearLayout topRow = u.row();
-        int pillColor = bad > 0 ? u.bad : warn > 0 ? u.warn : u.good;
-        topRow.addView(u.chip(L.s(R.string.hide_pill_counts, bad, warn, ok), pillColor));
-        topRow.addView(new View(activity), Ui.weight(1));
-        TextView refreshBtn = u.text(L.s(R.string.hide_refresh), 12, u.accent, true);
-        refreshBtn.setPadding(u.dp(12), u.dp(6), u.dp(12), u.dp(6));
-        refreshBtn.setBackground(u.ripple(Ui.round(Ui.tint(u.accent), u.dp(12))));
-        refreshBtn.setOnClickListener(v -> {
-            if (busy || isStale(sid)) return;
-            busy = true;
-            activity.snack(L.s(R.string.hide_diag_loading), true);
-            refreshDiag(sid);
-        });
-        topRow.addView(refreshBtn);
-        content.addView(topRow);
-
-        // Diagnostics checks
+        // 1. 实时体检：风险/提示置顶展开，已通过项折叠收起
         content.addView(u.sectionTitle(L.s(R.string.hide_diag_section)),
-                Ui.lp(-1, -2, 0, u.dp(16), 0, u.dp(8)));
+                Ui.lp(-1, -2, u.dp(2), 0, 0, u.dp(6)));
+
+        List<JSONObject> issueChecks = new ArrayList<>();
+        List<JSONObject> warnChecks = new ArrayList<>();
+        List<JSONObject> okChecks = new ArrayList<>();
         JSONArray checks = diag.optJSONArray("checks");
         if (checks != null) {
             for (int i = 0; i < checks.length(); i++) {
                 JSONObject c = checks.optJSONObject(i);
-                if (c != null) {
-                    content.addView(checkCard(c, sid), Ui.lp(-1, -2, 0, i > 0 ? u.dp(8) : 0, 0, 0));
-                }
+                if (c == null) continue;
+                String lvl = c.optString("level", "ok");
+                if ("bad".equals(lvl)) issueChecks.add(c);
+                else if ("warn".equals(lvl)) warnChecks.add(c);
+                else okChecks.add(c);
             }
         }
+        issueChecks.addAll(warnChecks);
 
-        // System-Server Hiding section
+        LinearLayout diagCard = groupCard();
+        // 摘要状态头行
+        LinearLayout sumRow = u.row();
+        sumRow.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
+        int statusColor = bad > 0 ? u.bad : warn > 0 ? u.warn : u.good;
+        sumRow.addView(statusDot(statusColor, 8), Ui.lp(u.dp(8), u.dp(8), 0, 0, u.dp(9), 0));
+        String sumLabel = (bad == 0 && warn == 0)
+                ? L.s(R.string.hide_summary_ok, ok)
+                : L.s(R.string.hide_pill_counts, bad, warn, ok);
+        TextView sumTv = u.text(sumLabel, 14, statusColor, true);
+        sumTv.setFontFeatureSettings("tnum");
+        sumRow.addView(sumTv, Ui.weight(1));
+        diagCard.addView(sumRow, new LinearLayout.LayoutParams(-1, -2));
+
+        // 风险与提示条目（优先展示，无需向下翻找）
+        for (JSONObject c : issueChecks) {
+            diagCard.addView(cardDivider(14));
+            diagCard.addView(checkRow(c, sid), new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        // 已通过的检查（折叠为单行披露项，点击就地展开）
+        if (!okChecks.isEmpty()) {
+            diagCard.addView(cardDivider(14));
+            diagCard.addView(passedChecksDisclosure(okChecks, sid), new LinearLayout.LayoutParams(-1, -2));
+        }
+        content.addView(diagCard);
+
+        // 2. 系统框架层隐身（统一收进单张白底分组卡）
         JSONObject cfg = stateConfig != null ? stateConfig : new JSONObject();
         Set<String> targets = jsonArrayToSet(cfg.optJSONArray("targets"));
         Set<String> hiddenPkgs = jsonArrayToSet(cfg.optJSONArray("hiddenPkgs"));
@@ -235,42 +264,54 @@ final class RootHideUi {
         boolean debugHide = cfg.optBoolean("debugHide", true);
 
         content.addView(u.sectionTitle(L.s(R.string.hide_sec_system)),
-                Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
+                Ui.lp(-1, -2, u.dp(2), u.dp(14), 0, u.dp(6)));
 
-        String targetsDesc = targets.isEmpty()
-                ? L.s(R.string.hide_targets_none)
-                : L.s(R.string.hide_targets_desc, targets.size());
-        content.addView(navRow(L.s(R.string.hide_targets_title), targetsDesc, () -> {
-            if (busy || isStale(sid)) return;
-            picker.open(
-                    L.s(R.string.hide_targets_title),
-                    L.s(R.string.hide_targets_sub),
-                    L.s(R.string.hide_targets_note),
-                    targets,
-                    working -> {
-                        if (isStale(sid)) return;
-                        saveUpdatedConfig(sid, next -> next.put("targets", toJsonArray(working)));
-                    },
-                    null);
-        }));
+        LinearLayout sysCard = groupCard();
+        String targetsVal = targets.isEmpty() ? L.s(R.string.tool_none) : L.s(R.string.tool_apps_n, targets.size());
+        sysCard.addView(navRow(
+                L.s(R.string.hide_targets_title),
+                targets.isEmpty() ? L.s(R.string.hide_targets_none) : null,
+                targetsVal,
+                targets.isEmpty() ? u.dim : u.accent,
+                !targets.isEmpty(),
+                () -> {
+                    if (busy || isStale(sid)) return;
+                    picker.open(
+                            L.s(R.string.hide_targets_title),
+                            L.s(R.string.hide_targets_sub),
+                            L.s(R.string.hide_targets_note),
+                            targets,
+                            working -> {
+                                if (isStale(sid)) return;
+                                saveUpdatedConfig(sid, next -> next.put("targets", toJsonArray(working)));
+                            },
+                            null);
+                }));
 
         boolean api30Plus = Build.VERSION.SDK_INT >= 30;
-        content.addView(switchItem(
+        sysCard.addView(cardDivider(14));
+        sysCard.addView(switchItem(
                 L.s(R.string.hide_applist_title),
                 L.s(api30Plus ? R.string.hide_applist_desc : R.string.hide_applist_desc_api29),
                 api30Plus && appListHide,
                 api30Plus,
-                on -> saveUpdatedConfig(sid, next -> next.put("appListHide", on))),
-                Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+                on -> saveUpdatedConfig(sid, next -> next.put("appListHide", on))));
 
         if (api30Plus && hmaActive && appListHide) {
-            content.addView(u.note(L.s(R.string.hide_applist_hma_warn), u.warn),
-                    Ui.lp(-1, -2, 0, u.dp(6), 0, 0));
+            TextView hmaWarn = u.text(L.s(R.string.hide_applist_hma_warn), 12, u.warn, false);
+            hmaWarn.setLineSpacing(u.dp(1.5f), 1f);
+            hmaWarn.setPadding(u.dp(14), u.dp(8), u.dp(14), u.dp(10));
+            hmaWarn.setBackgroundColor(Ui.tint(u.warn));
+            sysCard.addView(hmaWarn, new LinearLayout.LayoutParams(-1, -2));
         }
 
-        content.addView(navRow(
+        sysCard.addView(cardDivider(14));
+        sysCard.addView(navRow(
                 L.s(R.string.hide_sensitive_title),
-                L.s(R.string.hide_sensitive_desc, hiddenPkgs.size()),
+                null,
+                L.s(R.string.hide_pkgs_n, hiddenPkgs.size()),
+                u.accent,
+                true,
                 () -> {
                     if (busy || isStale(sid)) return;
                     Set<String> pre = new LinkedHashSet<>(hiddenPkgs);
@@ -289,35 +330,35 @@ final class RootHideUi {
                                 });
                             },
                             null);
-                }),
-                Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+                }));
 
         Set<String> missingDetected = new LinkedHashSet<>();
         for (String pkg : detected) {
             if (!hiddenPkgs.contains(pkg)) missingDetected.add(pkg);
         }
         if (!missingDetected.isEmpty()) {
-            content.addView(button(
+            sysCard.addView(cardDivider(14));
+            sysCard.addView(actionRow(
                     L.s(R.string.hide_add_detected, missingDetected.size()),
-                    u.accent, false,
+                    u.accent,
                     () -> saveUpdatedConfig(sid, next -> {
                         Set<String> out = new LinkedHashSet<>(hiddenPkgs);
                         out.addAll(missingDetected);
                         out.add(activity.getPackageName());
                         next.put("hiddenPkgs", toJsonArray(out));
-                    })),
-                    Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+                    })));
         }
 
-        content.addView(switchItem(
+        sysCard.addView(cardDivider(14));
+        sysCard.addView(switchItem(
                 L.s(R.string.hide_debug_title),
                 L.s(R.string.hide_debug_desc),
                 debugHide,
                 true,
-                on -> saveUpdatedConfig(sid, next -> next.put("debugHide", on))),
-                Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+                on -> saveUpdatedConfig(sid, next -> next.put("debugHide", on))));
 
-        content.addView(button(L.s(R.string.hide_sync_vpn), u.accent, false, () -> {
+        sysCard.addView(cardDivider(14));
+        sysCard.addView(actionRow(L.s(R.string.hide_sync_vpn), u.accent, () -> {
             if (busy || isStale(sid)) return;
             if (targets.isEmpty()) {
                 activity.snack(L.s(R.string.hide_sync_vpn_empty), false);
@@ -331,11 +372,12 @@ final class RootHideUi {
             activity.snack(added > 0
                     ? L.s(R.string.hide_sync_vpn_done, added)
                     : L.s(R.string.hide_sync_vpn_none), true);
-        }), Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+        }));
+        content.addView(sysCard);
 
-        // Companion KSU Module section
+        // 3. 配套 KSU 模块（状态与安装卡 + 五项开关分组卡）
         content.addView(u.sectionTitle(L.s(R.string.hide_sec_module)),
-                Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
+                Ui.lp(-1, -2, u.dp(2), u.dp(14), 0, u.dp(6)));
 
         JSONObject mod = diag.optJSONObject("module");
         boolean modInstalled = mod != null && mod.optBoolean("installed", false);
@@ -346,9 +388,15 @@ final class RootHideUi {
         JSONObject modStatus = mod == null ? null : mod.optJSONObject("status");
         long appVc = appVersionCode();
         String appVer = appVersionName();
+        boolean modOutdated = modInstalled && modVc > 0 && appVc > 0 && modVc < appVc;
+        boolean needsInstallHighlight = !modInstalled || modOutdated;
+
+        LinearLayout modCard = groupCard();
+        LinearLayout modHead = u.col();
+        modHead.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
 
         String modLine;
-        int modColor = u.dim;
+        int modColor;
         if (!modInstalled) {
             modLine = L.s(R.string.hide_mod_not_installed);
             modColor = u.warn;
@@ -359,51 +407,67 @@ final class RootHideUi {
             modLine = L.s(R.string.hide_mod_status, modVer.isEmpty() ? ("v" + modVc) : modVer, appVer);
             modColor = u.good;
         }
-        content.addView(u.note(modLine, modColor));
+        LinearLayout modTitleRow = u.row();
+        modTitleRow.addView(statusDot(modSafeMode ? u.bad : modColor, 7), Ui.lp(u.dp(7), u.dp(7), 0, 0, u.dp(8), 0));
+        modTitleRow.addView(u.text(modLine, 14, modSafeMode ? u.bad : u.fg, true), Ui.weight(1));
+        modHead.addView(modTitleRow);
 
         if (modSafeMode) {
-            content.addView(u.note(L.s(R.string.hide_mod_safemode), u.bad),
-                    Ui.lp(-1, -2, 0, u.dp(6), 0, 0));
+            TextView sm = u.text(L.s(R.string.hide_mod_safemode), 12, u.bad, false);
+            sm.setLineSpacing(u.dp(1.5f), 1f);
+            modHead.addView(sm, Ui.lp(-1, -2, u.dp(15), u.dp(4), 0, 0));
         }
-        if (modInstalled && modVc > 0 && appVc > 0 && modVc < appVc) {
-            content.addView(u.note(L.s(R.string.hide_mod_outdated, modVc, appVc), u.warn),
-                    Ui.lp(-1, -2, 0, u.dp(6), 0, 0));
+        if (modOutdated) {
+            TextView od = u.text(L.s(R.string.hide_mod_outdated, modVc, appVc), 12, u.warn, true);
+            modHead.addView(od, Ui.lp(-1, -2, u.dp(15), u.dp(4), 0, 0));
         }
         if (modInstalled && modStatus != null && modStatus.length() > 0) {
             JSONArray propsArr = modStatus.optJSONArray("propsModified");
             int propsN = propsArr == null ? 0 : propsArr.length();
             String postFs = L.s(modStatus.optBoolean("postFsRan", false) ? R.string.hide_bool_yes : R.string.hide_bool_no);
             String service = L.s(modStatus.optBoolean("serviceRan", false) ? R.string.hide_bool_yes : R.string.hide_bool_no);
-            content.addView(u.note(
+            TextView bs = u.text(
                     L.s(R.string.hide_mod_boot_summary,
                             postFs, service, propsN,
                             modStatus.optInt("susfsApplied", 0),
                             modStatus.optInt("trickySynced", 0)),
-                    u.dim),
-                    Ui.lp(-1, -2, 0, u.dp(6), 0, 0));
+                    11, u.dim, false);
+            bs.setLineSpacing(u.dp(1.5f), 1f);
+            bs.setFontFeatureSettings("tnum");
+            modHead.addView(bs, Ui.lp(-1, -2, u.dp(15), u.dp(4), 0, 0));
         }
+        modCard.addView(modHead);
 
-        content.addView(button(L.s(R.string.hide_mod_install), u.accent, true, () -> installModule(sid)),
-                Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
+        modCard.addView(cardDivider(14));
+        if (needsInstallHighlight) {
+            LinearLayout ctaWrap = u.col();
+            ctaWrap.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
+            ctaWrap.addView(button(L.s(R.string.hide_mod_install), u.accent, true, () -> installModule(sid)));
+            modCard.addView(ctaWrap);
+        } else {
+            modCard.addView(actionRow(L.s(R.string.hide_mod_install), u.accent, () -> installModule(sid)));
+        }
+        content.addView(modCard);
 
         JSONObject mc = cfg.optJSONObject("moduleConf");
         if (mc == null) mc = new JSONObject();
 
-        content.addView(moduleSwitch(mc, "PROP_SPOOF", true,
-                L.s(R.string.hide_mod_prop_spoof), L.s(R.string.hide_mod_prop_spoof_desc), sid),
-                Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
-        content.addView(moduleSwitch(mc, "SPOOF_DEBUG_PROPS", false,
-                L.s(R.string.hide_mod_debug_props), L.s(R.string.hide_mod_debug_props_desc), sid),
-                Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
-        content.addView(moduleSwitch(mc, "CLEAN_COMPAT_RESIDUE", true,
-                L.s(R.string.hide_mod_clean_compat), L.s(R.string.hide_mod_clean_compat_desc), sid),
-                Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
-        content.addView(moduleSwitch(mc, "SUSFS_AUTO", true,
-                L.s(R.string.hide_mod_susfs_auto), L.s(R.string.hide_mod_susfs_auto_desc), sid),
-                Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
-        content.addView(moduleSwitch(mc, "TRICKY_SYNC", false,
-                L.s(R.string.hide_mod_tricky_sync), L.s(R.string.hide_mod_tricky_sync_desc), sid),
-                Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+        LinearLayout modSwitches = groupCard();
+        modSwitches.addView(moduleSwitch(mc, "PROP_SPOOF", true,
+                L.s(R.string.hide_mod_prop_spoof), L.s(R.string.hide_mod_prop_spoof_desc), sid));
+        modSwitches.addView(cardDivider(14));
+        modSwitches.addView(moduleSwitch(mc, "SPOOF_DEBUG_PROPS", false,
+                L.s(R.string.hide_mod_debug_props), L.s(R.string.hide_mod_debug_props_desc), sid));
+        modSwitches.addView(cardDivider(14));
+        modSwitches.addView(moduleSwitch(mc, "CLEAN_COMPAT_RESIDUE", true,
+                L.s(R.string.hide_mod_clean_compat), L.s(R.string.hide_mod_clean_compat_desc), sid));
+        modSwitches.addView(cardDivider(14));
+        modSwitches.addView(moduleSwitch(mc, "SUSFS_AUTO", true,
+                L.s(R.string.hide_mod_susfs_auto), L.s(R.string.hide_mod_susfs_auto_desc), sid));
+        modSwitches.addView(cardDivider(14));
+        modSwitches.addView(moduleSwitch(mc, "TRICKY_SYNC", false,
+                L.s(R.string.hide_mod_tricky_sync), L.s(R.string.hide_mod_tricky_sync_desc), sid));
+        content.addView(modSwitches, Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
     }
 
     private View moduleSwitch(JSONObject mc, String key, boolean defVal, String title, String desc, int sid) {
@@ -418,7 +482,7 @@ final class RootHideUi {
                 }));
     }
 
-    private View checkCard(JSONObject c, int sid) {
+    private View checkRow(JSONObject c, int sid) {
         String level = c.optString("level", "ok");
         String title = c.optString("title", "");
         String detail = c.optString("detail", "");
@@ -428,39 +492,63 @@ final class RootHideUi {
 
         int color = "bad".equals(level) ? u.bad : "warn".equals(level) ? u.warn : u.good;
         LinearLayout box = u.col();
-        box.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
-        GradientDrawable bg = Ui.round("bad".equals(level) ? u.badCard : u.sunken, u.dp(14));
-        if (!"ok".equals(level)) {
-            bg.setStroke(u.dp(1), Ui.alpha(color, 0x55));
+        box.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
+        if ("bad".equals(level)) {
+            box.setBackgroundColor(u.badCard);
         }
-        box.setBackground(bg);
 
         LinearLayout head = u.row();
-        View dot = new View(activity);
-        GradientDrawable dd = new GradientDrawable();
-        dd.setShape(GradientDrawable.OVAL);
-        dd.setColor(color);
-        dot.setBackground(dd);
-        head.addView(dot, Ui.lp(u.dp(8), u.dp(8), 0, 0, u.dp(8), 0));
+        head.addView(statusDot(color, 7), Ui.lp(u.dp(7), u.dp(7), 0, 0, u.dp(9), 0));
         head.addView(u.text(title, 14, u.fg, true), Ui.weight(1));
         box.addView(head);
 
         if (!detail.isEmpty()) {
             TextView dt = u.text(detail, 12, "ok".equals(level) ? u.dim : u.fg, false);
-            dt.setLineSpacing(u.dp(2), 1f);
-            box.addView(dt, Ui.lp(-1, -2, u.dp(16), u.dp(4), 0, 0));
+            dt.setLineSpacing(u.dp(1.5f), 1f);
+            box.addView(dt, Ui.lp(-1, -2, u.dp(16), u.dp(3), 0, 0));
         }
 
         if (!fixAction.isEmpty() && !fixLabel.isEmpty()) {
             int btnColor = "bad".equals(level) ? u.bad : u.accent;
             TextView btn = u.text(fixLabel, 12, Color.WHITE, true);
-            btn.setPadding(u.dp(12), u.dp(7), u.dp(12), u.dp(7));
-            btn.setBackground(u.ripple(Ui.round(btnColor, u.dp(12))));
+            btn.setPadding(u.dp(12), u.dp(6), u.dp(12), u.dp(6));
+            btn.setBackground(u.ripple(Ui.round(btnColor, u.dp(10))));
             btn.setOnClickListener(v -> dispatchFix(fixAction, needsSoftReboot, sid));
-            LinearLayout.LayoutParams blp = Ui.lp(-2, -2, u.dp(16), u.dp(8), 0, 0);
-            box.addView(btn, blp);
+            box.addView(btn, Ui.lp(-2, -2, u.dp(16), u.dp(7), 0, 0));
         }
         return box;
+    }
+
+    private View passedChecksDisclosure(List<JSONObject> okChecks, int sid) {
+        LinearLayout wrap = u.col();
+        LinearLayout head = u.row();
+        head.setMinimumHeight(u.dp(46));
+        head.setPadding(u.dp(14), u.dp(11), u.dp(12), u.dp(11));
+        head.setBackground(rowRipple());
+        head.addView(statusDot(u.good, 7), Ui.lp(u.dp(7), u.dp(7), 0, 0, u.dp(9), 0));
+        head.addView(u.text(L.s(R.string.hide_passed_checks), 14, u.fg, true), Ui.weight(1));
+        TextView count = u.text(L.s(R.string.hide_count_items, okChecks.size()), 13, u.good, true);
+        count.setFontFeatureSettings("tnum");
+        head.addView(count, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+        TextView chev = u.text("⌄", 16, u.dim, false);
+        chev.setGravity(Gravity.CENTER);
+        head.addView(chev, Ui.lp(u.dp(16), u.dp(20), u.dp(6), 0, 0, 0));
+        wrap.addView(head, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout list = u.col();
+        list.setVisibility(View.GONE);
+        for (JSONObject c : okChecks) {
+            list.addView(cardDivider(30));
+            list.addView(checkRow(c, sid), new LinearLayout.LayoutParams(-1, -2));
+        }
+        wrap.addView(list, new LinearLayout.LayoutParams(-1, -2));
+
+        head.setOnClickListener(v -> {
+            boolean show = list.getVisibility() != View.VISIBLE;
+            list.setVisibility(show ? View.VISIBLE : View.GONE);
+            chev.setRotation(show ? 180f : 0f);
+        });
+        return wrap;
     }
 
     private void dispatchFix(String fixAction, boolean checkNeedsReboot, int sid) {
@@ -603,25 +691,79 @@ final class RootHideUi {
 
     // ------------------------------------------------------------------ UI building blocks
 
-    private View navRow(String title, String desc, Runnable onClick) {
+    private LinearLayout groupCard() {
+        LinearLayout card = u.col();
+        card.setBackground(u.card(u.dp(16)));
+        card.setClipToOutline(true);
+        return card;
+    }
+
+    private View cardDivider(int leftDp) {
+        View div = new View(activity);
+        div.setBackgroundColor(u.stroke);
+        div.setLayoutParams(Ui.lp(-1, u.dp(1), u.dp(leftDp), 0, u.dp(14), 0));
+        return div;
+    }
+
+    private View statusDot(int color, int sizeDp) {
+        View dot = new View(activity);
+        GradientDrawable dd = new GradientDrawable();
+        dd.setShape(GradientDrawable.OVAL);
+        dd.setColor(color);
+        dot.setBackground(dd);
+        return dot;
+    }
+
+    private Drawable rowRipple() {
+        return new RippleDrawable(ColorStateList.valueOf(Ui.alpha(u.fg, 0x1F)), null, Ui.round(Color.WHITE, 0));
+    }
+
+    private View navRow(String title, String desc, String val, int valColor, boolean valBold, Runnable onClick) {
         LinearLayout r = u.row();
-        r.setPadding(u.dp(14), u.dp(12), u.dp(12), u.dp(12));
-        r.setBackground(u.ripple(Ui.round(u.sunken, u.dp(14))));
+        r.setMinimumHeight(u.dp(48));
+        r.setPadding(u.dp(14), u.dp(11), u.dp(12), u.dp(11));
+        r.setBackground(rowRipple());
         LinearLayout c = u.col();
-        c.addView(u.text(title, 14, u.fg, true));
-        TextView d = u.text(desc, 12, u.dim, false);
-        d.setLineSpacing(u.dp(1), 1f);
-        c.addView(d, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        TextView tv = u.text(title, 14, u.fg, true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(tv);
+        if (desc != null && !desc.isEmpty()) {
+            TextView d = u.text(desc, 12, u.dim, false);
+            d.setLineSpacing(u.dp(1), 1f);
+            c.addView(d, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        }
         r.addView(c, Ui.weight(1));
-        r.addView(u.text("›", 20, u.dim, true), Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+        if (val != null && !val.isEmpty()) {
+            TextView vt = u.text(val, 13, valColor, valBold);
+            vt.setSingleLine(true);
+            vt.setFontFeatureSettings("tnum");
+            r.addView(vt, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+        }
+        r.addView(u.text("›", 18, u.dim, false), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+        r.setOnClickListener(v -> onClick.run());
+        return r;
+    }
+
+    private View actionRow(String label, int color, Runnable onClick) {
+        LinearLayout r = u.row();
+        r.setMinimumHeight(u.dp(48));
+        r.setPadding(u.dp(14), u.dp(11), u.dp(12), u.dp(11));
+        r.setBackground(rowRipple());
+        TextView tv = u.text(label, 14, color, true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        r.addView(tv, Ui.weight(1));
+        r.addView(u.text("›", 18, color, false), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
         r.setOnClickListener(v -> onClick.run());
         return r;
     }
 
     private View switchItem(String title, String desc, boolean checked, boolean enabled, Predicate<Boolean> onToggle) {
         LinearLayout r = u.row();
-        r.setPadding(u.dp(14), u.dp(11), u.dp(10), u.dp(11));
-        r.setBackground(u.ripple(Ui.round(u.sunken, u.dp(14))));
+        r.setMinimumHeight(u.dp(50));
+        r.setPadding(u.dp(14), u.dp(11), u.dp(12), u.dp(11));
+        r.setBackground(rowRipple());
         r.setAlpha(enabled ? 1f : 0.55f);
         LinearLayout c = u.col();
         c.addView(u.text(title, 14, u.fg, true));
@@ -655,7 +797,7 @@ final class RootHideUi {
         TextView b = u.text(label, 14, filled ? Color.WHITE : color, true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
-        b.setBackground(u.ripple(Ui.round(filled ? color : Ui.tint(color), u.dp(14))));
+        b.setBackground(u.ripple(Ui.round(filled ? color : Ui.tint(color), u.dp(12))));
         b.setOnClickListener(v -> onClick.run());
         return b;
     }

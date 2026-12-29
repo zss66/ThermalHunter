@@ -651,4 +651,7 @@
     <string name="set_sec_general">Général</string>
     <string name="set_sec_monitor">Surveillance et analyse</string>
     <string name="set_sec_about">À propos</string>
+    <string name="hide_passed_checks">Vérifications réussies</string>
+    <string name="hide_count_items">%1$d</string>
+    <string name="hide_pkgs_n">%1$d paquets</string>
 </resources>
