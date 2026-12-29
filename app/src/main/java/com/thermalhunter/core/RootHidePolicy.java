@@ -1,0 +1,518 @@
+package com.thermalhunter.core;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Pure JDK 17 policy, config, and diagnostics evaluator shared across
+ * system_server hooks, the root daemon, and JVM unit tests.
+ */
+public final class RootHidePolicy {
+    private static final int PER_USER_RANGE = 100_000;
+    private static final int FIRST_APPLICATION_UID = 10_000;
+    private static final Pattern SAFE_PKG_PATTERN =
+            Pattern.compile("^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$");
+    private static final Pattern ISO_DATE_PATTERN =
+            Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+    private static final List<String> VPN_IFACE_PREFIXES = Arrays.asList(
+            "tun", "utun", "ppp", "pptp", "wg", "tailscale", "clash", "sing", "meta", "mihomo"
+    );
+
+    public static final Set<String> HMA_PKGS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+            "com.tsng.hidemyapplist",
+            "org.frknkrc44.hma_oss",
+            "com.byyoung.setting"
+    )));
+
+    public static final Set<String> KNOWN_SENSITIVE_PKGS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+            "com.thermalhunter",
+            // KernelSU / KSU-Next / SukiSU / WebUI
+            "me.weishu.kernelsu",
+            "com.rifsxd.ksunext",
+            "com.sukisu.ultra",
+            "com.resukisu.ultra",
+            "io.github.a13e300.ksuwebui",
+            // Magisk / APatch
+            "com.topjohnwu.magisk",
+            "io.github.huskydg.magisk",
+            "io.github.vvb2060.magisk",
+            "me.bmax.apatch",
+            // LSPosed / Xposed / EdXposed
+            "org.lsposed.manager",
+            "io.github.lsposed.manager",
+            "de.robv.android.xposed.installer",
+            "org.meowcat.edxposed.manager",
+            "com.solohsu.android.edxp.manager",
+            // HMA / HMAL
+            "com.tsng.hidemyapplist",
+            "org.frknkrc44.hma_oss",
+            "com.byyoung.setting",
+            // Shizuku / Terminal / File & APK tools
+            "moe.shizuku.privileged.api",
+            "com.termux",
+            "com.termux.api",
+            "bin.mt.plus",
+            "bin.mt.plus.canary",
+            "com.gmail.heagoo.apkeditor",
+            "com.gmail.heagoo.apkeditor.pro",
+            // Root / environment detectors & module managers
+            "io.github.vvb2060.keyattestation",
+            "io.github.huskydg.memorydetector",
+            "com.byxiaorun.detector",
+            "icu.nullptr.nativetest",
+            "com.zhenxi.jnitrace",
+            "com.reveny.nativecheck",
+            "io.github.mhmrdd.libxposed.checker",
+            "com.dergoogler.mmrl",
+            "rikka.appops",
+            // Proxy / VPN / packet capture tools
+            "com.github.kr328.clash",
+            "com.github.kr328.clash.foss",
+            "com.follow.clash",
+            "io.nekohasekai.sagernet",
+            "io.nekohasekai.sfa",
+            "com.v2ray.ang",
+            "moe.nb4a",
+            "com.metacubex.clash.meta",
+            "com.Reqable.android",
+            "com.guoshi.httpcanary",
+            "app.greyshirts.sslcapture"
+    )));
+
+    public static final List<String> GOOGLE_PAY_TRICKY_ENTRIES = Collections.unmodifiableList(Arrays.asList(
+            "com.google.android.gms!",
+            "com.google.android.gsf!",
+            "com.android.vending!",
+            "com.google.android.apps.walletnfcrel"
+    ));
+
+    public static final List<String> CONFIG_KEYS = Collections.unmodifiableList(Arrays.asList(
+            "PROP_SPOOF",
+            "SPOOF_DEBUG_PROPS",
+            "CLEAN_COMPAT_RESIDUE",
+            "SUSFS_AUTO",
+            "TRICKY_SYNC"
+    ));
+
+    private static final Map<String, Boolean> CONFIG_DEFAULTS;
+
+    static {
+        Map<String, Boolean> defaults = new LinkedHashMap<>();
+        defaults.put("PROP_SPOOF", Boolean.TRUE);
+        defaults.put("SPOOF_DEBUG_PROPS", Boolean.FALSE);
+        defaults.put("CLEAN_COMPAT_RESIDUE", Boolean.TRUE);
+        defaults.put("SUSFS_AUTO", Boolean.TRUE);
+        defaults.put("TRICKY_SYNC", Boolean.FALSE);
+        CONFIG_DEFAULTS = Collections.unmodifiableMap(defaults);
+    }
+
+    /** Result of idempotently merging entries into TrickyStore target.txt. */
+    public static final class MergeResult {
+        public final String content;
+        public final int added;
+
+        public MergeResult(String content, int added) {
+            this.content = content;
+            this.added = added;
+        }
+    }
+
+    /** Result of evaluating bootloader / build / debug properties. */
+    public static final class PropEval {
+        public final String level;
+        public final List<String> badProps;
+        public final List<String> warnProps;
+
+        public PropEval(String level, List<String> badProps, List<String> warnProps) {
+            this.level = level;
+            this.badProps = Collections.unmodifiableList(new ArrayList<>(badProps));
+            this.warnProps = Collections.unmodifiableList(new ArrayList<>(warnProps));
+        }
+    }
+
+    private RootHidePolicy() {
+    }
+
+    private static boolean isCoreSystemPkg(String pkg) {
+        return "android".equals(pkg) || "system".equals(pkg);
+    }
+
+    private static boolean isTargetCaller(
+            boolean enabled,
+            int callingUid,
+            Set<Integer> targetAppIds,
+            Set<String> hiddenPkgs) {
+        if (!enabled || callingUid < FIRST_APPLICATION_UID) {
+            return false;
+        }
+        if (targetAppIds == null || targetAppIds.isEmpty() || hiddenPkgs == null || hiddenPkgs.isEmpty()) {
+            return false;
+        }
+        return targetAppIds.contains(callingUid % PER_USER_RANGE);
+    }
+
+    /** Returns true when AppsFilter should hide {@code targetPkg} from {@code callingUid}. */
+    public static boolean shouldFilterPackage(
+            boolean enabled,
+            int callingUid,
+            Set<Integer> targetAppIds,
+            Set<String> hiddenPkgs,
+            String targetPkg,
+            int targetAppId) {
+        if (targetPkg == null || targetPkg.isEmpty() || isCoreSystemPkg(targetPkg)) {
+            return false;
+        }
+        if (!isTargetCaller(enabled, callingUid, targetAppIds, hiddenPkgs)) {
+            return false;
+        }
+        int callerAppId = callingUid % PER_USER_RANGE;
+        if (targetAppId >= 0 && (targetAppId % PER_USER_RANGE) == callerAppId) {
+            return false;
+        }
+        return hiddenPkgs.contains(targetPkg);
+    }
+
+    /** Filters hidden packages from {@code getPackagesForUid} results, returning null if all are stripped. */
+    public static String[] filterPackagesForUid(
+            boolean enabled,
+            int callingUid,
+            int queriedUid,
+            Set<Integer> targetAppIds,
+            Set<String> hiddenPkgs,
+            String[] pkgs) {
+        if (pkgs == null || pkgs.length == 0 || !isTargetCaller(enabled, callingUid, targetAppIds, hiddenPkgs)) {
+            return pkgs;
+        }
+        int callerAppId = callingUid % PER_USER_RANGE;
+        if (queriedUid >= 0 && (queriedUid % PER_USER_RANGE) == callerAppId) {
+            return pkgs;
+        }
+        List<String> kept = null;
+        for (int i = 0; i < pkgs.length; i++) {
+            String pkg = pkgs[i];
+            boolean hide = pkg != null && !isCoreSystemPkg(pkg) && hiddenPkgs.contains(pkg);
+            if (hide) {
+                if (kept == null) {
+                    kept = new ArrayList<>(pkgs.length);
+                    for (int j = 0; j < i; j++) {
+                        kept.add(pkgs[j]);
+                    }
+                }
+            } else if (kept != null) {
+                kept.add(pkg);
+            }
+        }
+        if (kept == null) {
+            return pkgs;
+        }
+        return kept.isEmpty() ? null : kept.toArray(new String[0]);
+    }
+
+    /** Filters hidden package names (exact or {@code pkg:suffix}) from {@code getNameForUid}. */
+    public static String filterNameForUid(
+            boolean enabled,
+            int callingUid,
+            int queriedUid,
+            Set<Integer> targetAppIds,
+            Set<String> hiddenPkgs,
+            String name) {
+        if (name == null || name.isEmpty() || !isTargetCaller(enabled, callingUid, targetAppIds, hiddenPkgs)) {
+            return name;
+        }
+        int callerAppId = callingUid % PER_USER_RANGE;
+        if (queriedUid >= 0 && (queriedUid % PER_USER_RANGE) == callerAppId) {
+            return name;
+        }
+        int colon = name.indexOf(':');
+        String base = colon > 0 ? name.substring(0, colon) : name;
+        if (isCoreSystemPkg(name) || isCoreSystemPkg(base)) {
+            return name;
+        }
+        if (hiddenPkgs.contains(name) || (colon > 0 && hiddenPkgs.contains(base))) {
+            return null;
+        }
+        return name;
+    }
+
+    /** Returns the spoofed Settings value for debug/developer keys, or null if not spoofed. */
+    public static String spoofSettingValue(boolean debugHide, String table, String key) {
+        if (!debugHide || table == null || key == null) {
+            return null;
+        }
+        if ("global".equals(table)) {
+            switch (key) {
+                case "adb_enabled":
+                case "adb_wifi_enabled":
+                case "development_settings_enabled":
+                    return "0";
+                case "adb_port":
+                    return "-1";
+                default:
+                    return null;
+            }
+        }
+        if ("secure".equals(table)) {
+            switch (key) {
+                case "development_settings_enabled":
+                case "adb_enabled":
+                case "mock_location":
+                    return "0";
+                default:
+                    return null;
+            }
+        }
+        return null;
+    }
+
+    /** Returns true if {@code iface} matches a known VPN/tunnel interface prefix. */
+    public static boolean isVpnInterfaceName(String iface) {
+        if (iface == null || iface.isEmpty()) {
+            return false;
+        }
+        String lower = iface.toLowerCase(Locale.ROOT);
+        for (String prefix : VPN_IFACE_PREFIXES) {
+            if (lower.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Validates package names strictly to prevent shell/config/path injection. */
+    public static boolean isSafePackageName(String pkg) {
+        return pkg != null && SAFE_PKG_PATTERN.matcher(pkg).matches();
+    }
+
+    /** Parses {@code config.conf} safely, falling back to defaults for missing or invalid entries. */
+    public static Map<String, Boolean> parseConfigConf(String content) {
+        Map<String, Boolean> result = new LinkedHashMap<>(CONFIG_DEFAULTS);
+        if (content == null || content.isEmpty()) {
+            return result;
+        }
+        String[] lines = content.split("\\r?\\n");
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue;
+            }
+            int eq = line.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String key = line.substring(0, eq).trim();
+            if (!CONFIG_DEFAULTS.containsKey(key)) {
+                continue;
+            }
+            String val = line.substring(eq + 1).trim();
+            if ("1".equals(val)) {
+                result.put(key, Boolean.TRUE);
+            } else if ("0".equals(val)) {
+                result.put(key, Boolean.FALSE);
+            }
+        }
+        return result;
+    }
+
+    /** Formats config flags deterministically as {@code KEY=0|1\n}. */
+    public static String formatConfigConf(Map<String, Boolean> flags) {
+        StringBuilder sb = new StringBuilder();
+        for (String key : CONFIG_KEYS) {
+            Boolean val = flags != null ? flags.get(key) : null;
+            if (val == null) {
+                val = CONFIG_DEFAULTS.get(key);
+            }
+            sb.append(key).append('=').append(Boolean.TRUE.equals(val) ? '1' : '0').append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String stripTrickySuffix(String entry) {
+        if (entry.endsWith("!") || entry.endsWith("?")) {
+            return entry.substring(0, entry.length() - 1);
+        }
+        return entry;
+    }
+
+    /**
+     * Appends missing valid package entries to TrickyStore {@code target.txt} content
+     * while preserving existing lines and {@code !}/{@code ?} suffixes.
+     */
+    public static MergeResult mergeTrickyTargets(String existingContent, Collection<String> desiredEntries) {
+        String baseContent = existingContent == null ? "" : existingContent;
+        Set<String> existingBases = new HashSet<>();
+        if (!baseContent.isEmpty()) {
+            for (String raw : baseContent.split("\\r?\\n")) {
+                String line = raw.trim();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                String base = stripTrickySuffix(line);
+                if (isSafePackageName(base)) {
+                    existingBases.add(base);
+                }
+            }
+        }
+
+        List<String> toAppend = new ArrayList<>();
+        if (desiredEntries != null) {
+            for (String raw : desiredEntries) {
+                if (raw == null) {
+                    continue;
+                }
+                String trimmed = raw.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                    continue;
+                }
+                String base = stripTrickySuffix(trimmed);
+                if (!isSafePackageName(base) || existingBases.contains(base)) {
+                    continue;
+                }
+                existingBases.add(base);
+                toAppend.add(trimmed);
+            }
+        }
+
+        if (toAppend.isEmpty()) {
+            return new MergeResult(baseContent, 0);
+        }
+        StringBuilder sb = new StringBuilder(baseContent);
+        if (!baseContent.isEmpty() && !baseContent.endsWith("\n")) {
+            sb.append('\n');
+        }
+        for (String entry : toAppend) {
+            sb.append(entry).append('\n');
+        }
+        return new MergeResult(sb.toString(), toAppend.size());
+    }
+
+    /** Scans {@code mountinfo} lines for global bind-mount / root-artifact anomalies. */
+    public static List<String> findMountAnomalies(String mountinfo) {
+        if (mountinfo == null || mountinfo.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> anomalies = new ArrayList<>();
+        for (String raw : mountinfo.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (isAnomalousMountLine(line)) {
+                anomalies.add(line);
+            }
+        }
+        return Collections.unmodifiableList(anomalies);
+    }
+
+    private static boolean isAnomalousMountLine(String line) {
+        if (line.contains("thermalhunter_compat_enforce")
+                || line.contains("/sys/fs/selinux/enforce")
+                || line.contains("/data/local/tmp")
+                || line.contains("/local/tmp/")
+                || line.contains("/data/adb")
+                || line.contains("/adb/modules")
+                || line.contains("/debug_ramdisk")) {
+            return true;
+        }
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (lower.contains("magisk") || lower.contains("kernelsu") || lower.contains("apatch")) {
+            return true;
+        }
+        int sep = lower.indexOf(" - ");
+        if (sep >= 0) {
+            for (String tok : lower.substring(sep + 3).trim().split("\\s+")) {
+                if ("ksu".equals(tok) || "ksud".equals(tok)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Evaluates boot, verified-boot, build, and debug properties. */
+    public static PropEval evaluateBootProps(Map<String, String> props) {
+        List<String> bad = new ArrayList<>();
+        List<String> warn = new ArrayList<>();
+        if (props != null) {
+            checkProp(props, "ro.boot.verifiedbootstate", "green", bad);
+            checkProp(props, "ro.boot.flash.locked", "1", bad);
+            checkProp(props, "ro.boot.vbmeta.device_state", "locked", bad);
+            checkProp(props, "ro.boot.veritymode", "enforcing", bad);
+            checkProp(props, "ro.build.tags", "release-keys", bad);
+
+            checkProp(props, "ro.build.type", "user", warn);
+            checkProp(props, "ro.debuggable", "0", warn);
+            checkProp(props, "ro.secure", "1", warn);
+            checkProp(props, "ro.boot.warranty_bit", "0", warn);
+            checkProp(props, "ro.warranty_bit", "0", warn);
+        }
+        String level = !bad.isEmpty() ? "bad" : (!warn.isEmpty() ? "warn" : "ok");
+        return new PropEval(level, bad, warn);
+    }
+
+    private static void checkProp(Map<String, String> props, String key, String expected, List<String> out) {
+        String val = props.get(key);
+        if (val != null && !val.isEmpty() && !expected.equals(val)) {
+            out.add(key);
+        }
+    }
+
+    /**
+     * Returns true strictly when both {@code trickyPatch} (supporting {@code all=YYYY-MM-DD}
+     * or {@code YYYY-MM-DD} lines) and {@code systemPatch} parse as valid {@code YYYY-MM-DD} dates
+     * and {@code trickyDate < systemDate}.
+     */
+    public static boolean isSecurityPatchStale(String trickyPatch, String systemPatch) {
+        LocalDate systemDate = parseIsoDate(systemPatch == null ? null : systemPatch.trim());
+        if (systemDate == null) {
+            return false;
+        }
+        LocalDate trickyDate = parseTrickySecurityPatch(trickyPatch);
+        return trickyDate != null && trickyDate.compareTo(systemDate) < 0;
+    }
+
+    private static LocalDate parseTrickySecurityPatch(String trickyPatch) {
+        if (trickyPatch == null || trickyPatch.isEmpty()) {
+            return null;
+        }
+        LocalDate earliest = null;
+        for (String raw : trickyPatch.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue;
+            }
+            if (line.startsWith("all=")) {
+                return parseIsoDate(line.substring(4).trim());
+            }
+            int eq = line.indexOf('=');
+            String candidate = eq >= 0 ? line.substring(eq + 1).trim() : line;
+            LocalDate parsed = parseIsoDate(candidate);
+            if (parsed != null && (earliest == null || parsed.isBefore(earliest))) {
+                earliest = parsed;
+            }
+        }
+        return earliest;
+    }
+
+    private static LocalDate parseIsoDate(String s) {
+        if (s == null || !ISO_DATE_PATTERN.matcher(s).matches()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(s);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+}
