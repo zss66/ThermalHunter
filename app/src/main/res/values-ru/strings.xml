@@ -535,7 +535,7 @@
     <string name="hide_targets_desc">Выбрано: %1$d (банки, платежи и т. д.)</string>
     <string name="hide_targets_none">Не выбрано — нажмите, чтобы указать приложения</string>
     <string name="hide_targets_note">Защита работает только в system_server без инъекций в целевые приложения. Перезапустите их после сохранения.</string>
-    <string name="hide_targets_sub">Скрывать список приложений, отладку и VPN от выбранных 앱</string>
+    <string name="hide_targets_sub">Скрывать список приложений, отладку и VPN от выбранных приложений</string>
     <string name="hide_targets_title">Защищаемые приложения</string>
     <string name="hide_title">Скрытие Root и диагностика</string>
     <string name="hide_working">Применение…</string>

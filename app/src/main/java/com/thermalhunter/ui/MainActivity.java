@@ -1586,6 +1586,10 @@ public class MainActivity extends Activity implements Monitor.Listener {
      * 旧「私有 prefs 改世界可读」在本机行不通（0660 + SELinux 跨应用隔离），故改走 root 写系统目录。
      */
     private void syncVpnHideConfig() {
+        syncVpnHideConfig(null);
+    }
+
+    private void syncVpnHideConfig(Runnable onDone) {
         final java.util.Set<String> pkgs = vpnHidePkgs();
         new Thread(() -> {
             try {
@@ -1605,6 +1609,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 Process pr = new ProcessBuilder("su", "-c", cmd).start();
                 if (!pr.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) pr.destroyForcibly();
             } catch (Throwable ignored) {
+            } finally {
+                if (onDone != null) ui.post(onDone);
             }
         }, "vpnhide-sync").start();
     }
@@ -1618,13 +1624,16 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return n == 0 ? L.s(R.string.none_selected) : L.s(R.string.vpn_enabled_n, n);
     }
 
-    int mergeVpnHidePkgs(java.util.Set<String> pkgs) {
-        if (pkgs == null || pkgs.isEmpty()) return 0;
+    int mergeVpnHidePkgs(java.util.Set<String> pkgs, Runnable onDone) {
+        if (pkgs == null || pkgs.isEmpty()) {
+            if (onDone != null) ui.post(onDone);
+            return 0;
+        }
         java.util.Set<String> cur = vpnHidePkgs();
         int before = cur.size();
         cur.addAll(pkgs);
         hidePrefs().edit().putStringSet("vpn_pkgs", cur).commit();
-        syncVpnHideConfig();
+        syncVpnHideConfig(onDone);
         if (toolVpnDesc != null) toolVpnDesc.setText(vpnHideSummary());
         return cur.size() - before;
     }

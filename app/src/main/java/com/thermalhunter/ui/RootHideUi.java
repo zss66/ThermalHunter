@@ -31,6 +31,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Bottom-sheet UI for ThermalHunter's non-injecting Root Hiding & Diagnostics Center.
@@ -49,6 +50,7 @@ final class RootHideUi {
 
     private Sheet sheet;
     private LinearLayout content;
+    private int sessionId;
     private boolean sheetOpen;
     private boolean busy;
     private JSONObject lastDiag;
@@ -86,8 +88,9 @@ final class RootHideUi {
 
     /** Opens the Root Hiding & Diagnostics sheet and immediately runs HIDE_DIAG. */
     void open() {
+        final int sid = ++sessionId;
         sheetOpen = true;
-        busy = false;
+        busy = true;
         lastDiag = null;
         stateConfig = null;
 
@@ -103,26 +106,28 @@ final class RootHideUi {
                                 () -> activity.run("SOFT_REBOOT")))
                 .action(L.s(R.string.close), Sheet.NORMAL, null)
                 .onDismiss(() -> {
+                    sessionId++;
                     sheetOpen = false;
+                    busy = false;
                     sheet = null;
                     content = null;
                 });
-        renderLoading();
+        renderLoading(sid);
         sheet.show();
-        refreshDiag();
+        refreshDiag(sid);
     }
 
-    private boolean closed() {
-        return !sheetOpen || content == null || activity.isFinishing() || activity.isDestroyed();
+    private boolean isStale(int sid) {
+        return sid != sessionId || !sheetOpen || content == null || activity.isFinishing() || activity.isDestroyed();
     }
 
-    private void refreshDiag() {
-        if (closed()) return;
+    private void refreshDiag(int sid) {
+        if (isStale(sid)) return;
         mon.call("HIDE_DIAG", r -> {
-            if (closed()) return;
+            if (isStale(sid)) return;
             busy = false;
             if (!r.optBoolean("ok")) {
-                renderError(r.optString("error", L.s(R.string.need_root_tap)));
+                renderError(r.optString("error", L.s(R.string.need_root_tap)), sid);
                 return;
             }
             lastDiag = r;
@@ -130,29 +135,31 @@ final class RootHideUi {
             lastSummaryAtMs = android.os.SystemClock.elapsedRealtime();
             JSONObject cfg = r.optJSONObject("config");
             if (cfg != null) stateConfig = copyJson(cfg);
-            renderDiag(r);
+            renderDiag(r, sid);
             if (onSummaryChanged != null) onSummaryChanged.run();
         });
     }
 
-    private void renderLoading() {
-        if (closed()) return;
+    private void renderLoading(int sid) {
+        if (isStale(sid)) return;
         content.removeAllViews();
         content.addView(u.note(L.s(R.string.hide_diag_loading), u.dim));
     }
 
-    private void renderError(String err) {
-        if (closed()) return;
+    private void renderError(String err, int sid) {
+        if (isStale(sid)) return;
         content.removeAllViews();
         content.addView(u.note(err, u.bad));
         content.addView(button(L.s(R.string.hide_refresh), u.accent, true, () -> {
-            renderLoading();
-            refreshDiag();
+            if (busy || isStale(sid)) return;
+            busy = true;
+            renderLoading(sid);
+            refreshDiag(sid);
         }), Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
     }
 
-    private void renderDiag(JSONObject diag) {
-        if (closed()) return;
+    private void renderDiag(JSONObject diag, int sid) {
+        if (isStale(sid)) return;
         content.removeAllViews();
 
         JSONObject summary = diag.optJSONObject("summary");
@@ -170,10 +177,10 @@ final class RootHideUi {
         refreshBtn.setPadding(u.dp(12), u.dp(6), u.dp(12), u.dp(6));
         refreshBtn.setBackground(u.ripple(Ui.round(Ui.tint(u.accent), u.dp(12))));
         refreshBtn.setOnClickListener(v -> {
-            if (busy) return;
+            if (busy || isStale(sid)) return;
             busy = true;
             activity.snack(L.s(R.string.hide_diag_loading), true);
-            refreshDiag();
+            refreshDiag(sid);
         });
         topRow.addView(refreshBtn);
         content.addView(topRow);
@@ -186,7 +193,7 @@ final class RootHideUi {
             for (int i = 0; i < checks.length(); i++) {
                 JSONObject c = checks.optJSONObject(i);
                 if (c != null) {
-                    content.addView(checkCard(c), Ui.lp(-1, -2, 0, i > 0 ? u.dp(8) : 0, 0, 0));
+                    content.addView(checkCard(c, sid), Ui.lp(-1, -2, 0, i > 0 ? u.dp(8) : 0, 0, 0));
                 }
             }
         }
@@ -207,15 +214,16 @@ final class RootHideUi {
                 ? L.s(R.string.hide_targets_none)
                 : L.s(R.string.hide_targets_desc, targets.size());
         content.addView(navRow(L.s(R.string.hide_targets_title), targetsDesc, () -> {
-            if (busy) return;
+            if (busy || isStale(sid)) return;
             picker.open(
                     L.s(R.string.hide_targets_title),
                     L.s(R.string.hide_targets_sub),
                     L.s(R.string.hide_targets_note),
                     targets,
-                    working -> saveUpdatedConfig(next -> {
-                        next.put("targets", toJsonArray(working));
-                    }),
+                    working -> {
+                        if (isStale(sid)) return;
+                        saveUpdatedConfig(sid, next -> next.put("targets", toJsonArray(working)));
+                    },
                     null);
         }));
 
@@ -225,7 +233,7 @@ final class RootHideUi {
                 L.s(api30Plus ? R.string.hide_applist_desc : R.string.hide_applist_desc_api29),
                 api30Plus && appListHide,
                 api30Plus,
-                on -> saveUpdatedConfig(next -> next.put("appListHide", on))),
+                on -> saveUpdatedConfig(sid, next -> next.put("appListHide", on))),
                 Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
 
         if (api30Plus && hmaActive && appListHide) {
@@ -237,7 +245,7 @@ final class RootHideUi {
                 L.s(R.string.hide_sensitive_title),
                 L.s(R.string.hide_sensitive_desc, hiddenPkgs.size()),
                 () -> {
-                    if (busy) return;
+                    if (busy || isStale(sid)) return;
                     Set<String> pre = new LinkedHashSet<>(hiddenPkgs);
                     pre.add(activity.getPackageName());
                     picker.open(
@@ -245,11 +253,14 @@ final class RootHideUi {
                             L.s(R.string.hide_sensitive_sub),
                             L.s(R.string.hide_sensitive_note),
                             pre,
-                            working -> saveUpdatedConfig(next -> {
-                                Set<String> out = new LinkedHashSet<>(working);
-                                out.add(activity.getPackageName());
-                                next.put("hiddenPkgs", toJsonArray(out));
-                            }),
+                            working -> {
+                                if (isStale(sid)) return;
+                                saveUpdatedConfig(sid, next -> {
+                                    Set<String> out = new LinkedHashSet<>(working);
+                                    out.add(activity.getPackageName());
+                                    next.put("hiddenPkgs", toJsonArray(out));
+                                });
+                            },
                             null);
                 }),
                 Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
@@ -262,7 +273,7 @@ final class RootHideUi {
             content.addView(button(
                     L.s(R.string.hide_add_detected, missingDetected.size()),
                     u.accent, false,
-                    () -> saveUpdatedConfig(next -> {
+                    () -> saveUpdatedConfig(sid, next -> {
                         Set<String> out = new LinkedHashSet<>(hiddenPkgs);
                         out.addAll(missingDetected);
                         out.add(activity.getPackageName());
@@ -276,19 +287,23 @@ final class RootHideUi {
                 L.s(R.string.hide_debug_desc),
                 debugHide,
                 true,
-                on -> saveUpdatedConfig(next -> next.put("debugHide", on))),
+                on -> saveUpdatedConfig(sid, next -> next.put("debugHide", on))),
                 Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
 
         content.addView(button(L.s(R.string.hide_sync_vpn), u.accent, false, () -> {
+            if (busy || isStale(sid)) return;
             if (targets.isEmpty()) {
                 activity.snack(L.s(R.string.hide_sync_vpn_empty), false);
                 return;
             }
-            int added = activity.mergeVpnHidePkgs(targets);
+            busy = true;
+            int added = activity.mergeVpnHidePkgs(targets, () -> {
+                if (isStale(sid)) return;
+                refreshDiag(sid);
+            });
             activity.snack(added > 0
                     ? L.s(R.string.hide_sync_vpn_done, added)
                     : L.s(R.string.hide_sync_vpn_none), true);
-            refreshDiag();
         }), Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
 
         // Companion KSU Module section
@@ -341,32 +356,32 @@ final class RootHideUi {
                     Ui.lp(-1, -2, 0, u.dp(6), 0, 0));
         }
 
-        content.addView(button(L.s(R.string.hide_mod_install), u.accent, true, this::installModule),
+        content.addView(button(L.s(R.string.hide_mod_install), u.accent, true, () -> installModule(sid)),
                 Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
 
         JSONObject mc = cfg.optJSONObject("moduleConf");
         if (mc == null) mc = new JSONObject();
 
         content.addView(moduleSwitch(mc, "PROP_SPOOF", true,
-                L.s(R.string.hide_mod_prop_spoof), L.s(R.string.hide_mod_prop_spoof_desc)),
+                L.s(R.string.hide_mod_prop_spoof), L.s(R.string.hide_mod_prop_spoof_desc), sid),
                 Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
         content.addView(moduleSwitch(mc, "SPOOF_DEBUG_PROPS", false,
-                L.s(R.string.hide_mod_debug_props), L.s(R.string.hide_mod_debug_props_desc)),
+                L.s(R.string.hide_mod_debug_props), L.s(R.string.hide_mod_debug_props_desc), sid),
                 Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
         content.addView(moduleSwitch(mc, "CLEAN_COMPAT_RESIDUE", true,
-                L.s(R.string.hide_mod_clean_compat), L.s(R.string.hide_mod_clean_compat_desc)),
+                L.s(R.string.hide_mod_clean_compat), L.s(R.string.hide_mod_clean_compat_desc), sid),
                 Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
         content.addView(moduleSwitch(mc, "SUSFS_AUTO", true,
-                L.s(R.string.hide_mod_susfs_auto), L.s(R.string.hide_mod_susfs_auto_desc)),
+                L.s(R.string.hide_mod_susfs_auto), L.s(R.string.hide_mod_susfs_auto_desc), sid),
                 Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
         content.addView(moduleSwitch(mc, "TRICKY_SYNC", false,
-                L.s(R.string.hide_mod_tricky_sync), L.s(R.string.hide_mod_tricky_sync_desc)),
+                L.s(R.string.hide_mod_tricky_sync), L.s(R.string.hide_mod_tricky_sync_desc), sid),
                 Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
     }
 
-    private View moduleSwitch(JSONObject mc, String key, boolean defVal, String title, String desc) {
+    private View moduleSwitch(JSONObject mc, String key, boolean defVal, String title, String desc, int sid) {
         return switchItem(title, desc, mc.optBoolean(key, defVal), true, on ->
-                saveUpdatedConfig(next -> {
+                saveUpdatedConfig(sid, next -> {
                     JSONObject nextMc = next.optJSONObject("moduleConf");
                     if (nextMc == null) {
                         nextMc = new JSONObject();
@@ -376,7 +391,7 @@ final class RootHideUi {
                 }));
     }
 
-    private View checkCard(JSONObject c) {
+    private View checkCard(JSONObject c, int sid) {
         String level = c.optString("level", "ok");
         String title = c.optString("title", "");
         String detail = c.optString("detail", "");
@@ -414,15 +429,15 @@ final class RootHideUi {
             TextView btn = u.text(fixLabel, 12, Color.WHITE, true);
             btn.setPadding(u.dp(12), u.dp(7), u.dp(12), u.dp(7));
             btn.setBackground(u.ripple(Ui.round(btnColor, u.dp(12))));
-            btn.setOnClickListener(v -> dispatchFix(fixAction, needsSoftReboot));
+            btn.setOnClickListener(v -> dispatchFix(fixAction, needsSoftReboot, sid));
             LinearLayout.LayoutParams blp = Ui.lp(-2, -2, u.dp(16), u.dp(8), 0, 0);
             box.addView(btn, blp);
         }
         return box;
     }
 
-    private void dispatchFix(String fixAction, boolean checkNeedsReboot) {
-        if (busy) return;
+    private void dispatchFix(String fixAction, boolean checkNeedsReboot, int sid) {
+        if (busy || isStale(sid)) return;
         if ("OPEN_VPN_HIDE".equals(fixAction)) {
             if (sheet != null) sheet.dismiss();
             activity.openVpnHidePicker();
@@ -437,16 +452,19 @@ final class RootHideUi {
                     L.s(R.string.hide_sensitive_sub),
                     L.s(R.string.hide_sensitive_note),
                     hidden,
-                    working -> saveUpdatedConfig(next -> {
-                        Set<String> out = new LinkedHashSet<>(working);
-                        out.add(activity.getPackageName());
-                        next.put("hiddenPkgs", toJsonArray(out));
-                    }),
+                    working -> {
+                        if (isStale(sid)) return;
+                        saveUpdatedConfig(sid, next -> {
+                            Set<String> out = new LinkedHashSet<>(working);
+                            out.add(activity.getPackageName());
+                            next.put("hiddenPkgs", toJsonArray(out));
+                        });
+                    },
                     null);
             return;
         }
         if ("HIDE_MODULE_INSTALL".equals(fixAction)) {
-            installModule();
+            installModule(sid);
             return;
         }
         String cmd = fixAction;
@@ -461,55 +479,57 @@ final class RootHideUi {
         busy = true;
         activity.snack(L.s(R.string.hide_working), true);
         mon.call(cmd, r -> {
-            if (closed()) return;
-            busy = false;
-            handleActionResult(r, checkNeedsReboot);
+            if (isStale(sid)) return;
+            handleActionResult(r, checkNeedsReboot, sid);
         });
     }
 
-    private void installModule() {
-        if (busy) return;
+    private void installModule(int sid) {
+        if (busy || isStale(sid)) return;
         busy = true;
         activity.snack(L.s(R.string.hide_mod_installing), true);
         new Thread(() -> {
-            File tmp = new File(activity.getCacheDir(), MODULE_ASSET);
-            try (InputStream in = activity.getAssets().open(MODULE_ASSET);
-                 FileOutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[16 * 1024];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                out.getFD().sync();
+            File tmp = null;
+            try {
+                tmp = File.createTempFile("thermalhunter_hide_", ".zip", activity.getCacheDir());
+                try (InputStream in = activity.getAssets().open(MODULE_ASSET);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    out.getFD().sync();
+                }
             } catch (Throwable e) {
-                tmp.delete();
+                if (tmp != null) tmp.delete();
                 main.post(() -> {
-                    if (closed()) return;
+                    if (isStale(sid)) return;
                     busy = false;
                     activity.snack(L.s(R.string.op_failed, e.getMessage()), false);
                 });
                 return;
             }
-            String path = tmp.getAbsolutePath();
+            final File zipTmp = tmp;
+            String path = zipTmp.getAbsolutePath();
             main.post(() -> {
-                if (closed()) {
-                    tmp.delete();
+                if (isStale(sid)) {
+                    zipTmp.delete();
                     return;
                 }
                 mon.call("HIDE_MODULE_INSTALL " + path, r -> {
-                    tmp.delete();
-                    if (closed()) return;
-                    busy = false;
-                    handleActionResult(r, false);
+                    zipTmp.delete();
+                    if (isStale(sid)) return;
+                    handleActionResult(r, false, sid);
                 });
             });
         }, "hide-mod-install").start();
     }
 
-    private void handleActionResult(JSONObject r, boolean fallbackNeedsSoftReboot) {
+    private void handleActionResult(JSONObject r, boolean fallbackNeedsSoftReboot, int sid) {
         boolean ok = r.optBoolean("ok", false);
         String msg = ok ? r.optString("msg", "") : r.optString("error", L.s(R.string.set_failed));
         if (!msg.isEmpty()) activity.snack(msg, ok);
         boolean needsSoftReboot = ok && (r.optBoolean("needsSoftReboot", false) || fallbackNeedsSoftReboot);
-        refreshDiag();
+        refreshDiag(sid);
         if (needsSoftReboot) {
             activity.confirm(
                     L.s(R.string.hide_need_soft_reboot_title),
@@ -523,14 +543,14 @@ final class RootHideUi {
         void mutate(JSONObject cfg) throws JSONException;
     }
 
-    private void saveUpdatedConfig(ConfigMutator mutator) {
-        if (busy) return;
+    private boolean saveUpdatedConfig(int sid, ConfigMutator mutator) {
+        if (busy || isStale(sid)) return false;
         JSONObject next = stateConfig != null ? copyJson(stateConfig) : new JSONObject();
         try {
             mutator.mutate(next);
         } catch (JSONException e) {
             activity.snack(L.s(R.string.op_failed, e.getMessage()), false);
-            return;
+            return false;
         }
         String b64 = Base64.encodeToString(
                 next.toString().getBytes(StandardCharsets.UTF_8),
@@ -538,19 +558,20 @@ final class RootHideUi {
         busy = true;
         activity.snack(L.s(R.string.hide_config_saving), true);
         mon.call("HIDE_SAVE_CONFIG " + b64, r -> {
-            if (closed()) return;
-            busy = false;
+            if (isStale(sid)) return;
             boolean ok = r.optBoolean("ok", false);
             if (!ok) {
+                busy = false;
                 activity.snack(r.optString("error", L.s(R.string.set_failed)), false);
-                if (lastDiag != null) renderDiag(lastDiag);
+                if (lastDiag != null) renderDiag(lastDiag, sid);
                 return;
             }
             JSONObject saved = r.optJSONObject("config");
             if (saved != null) stateConfig = copyJson(saved);
             activity.snack(r.optString("msg", L.s(R.string.save)), true);
-            refreshDiag();
+            refreshDiag(sid);
         });
+        return true;
     }
 
     // ------------------------------------------------------------------ UI building blocks
@@ -570,7 +591,7 @@ final class RootHideUi {
         return r;
     }
 
-    private View switchItem(String title, String desc, boolean checked, boolean enabled, Consumer<Boolean> onToggle) {
+    private View switchItem(String title, String desc, boolean checked, boolean enabled, Predicate<Boolean> onToggle) {
         LinearLayout r = u.row();
         r.setPadding(u.dp(14), u.dp(11), u.dp(10), u.dp(11));
         r.setBackground(u.ripple(Ui.round(u.sunken, u.dp(14))));
@@ -585,8 +606,19 @@ final class RootHideUi {
         sw.setChecked(checked);
         sw.setEnabled(enabled);
         if (enabled) {
-            sw.setOnCheckedChangeListener((b, on) -> onToggle.accept(on));
-            r.setOnClickListener(v -> sw.toggle());
+            final boolean[] reverting = {false};
+            sw.setOnCheckedChangeListener((b, on) -> {
+                if (reverting[0]) return;
+                if (busy || !onToggle.test(on)) {
+                    reverting[0] = true;
+                    sw.setChecked(!on);
+                    reverting[0] = false;
+                }
+            });
+            r.setOnClickListener(v -> {
+                if (busy) return;
+                sw.toggle();
+            });
         }
         r.addView(sw, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
         return r;
