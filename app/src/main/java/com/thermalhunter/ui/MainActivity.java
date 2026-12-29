@@ -112,6 +112,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private final View[][] navItems = new View[PAGE_NAMES.length][]; // {item, pill, icon, label, dot}
     private DrainPage drainPage;
     private LinearLayout settingsBody;
+    private TextView settingsConnDesc, settingsModeVal;
     private TextView toolHideDesc, toolVpnDesc, toolCompatDesc, toolShotDesc, toolLimitsDesc, toolFloatDesc, toolRefreshDesc;
     private TextView toolHideVal, toolVpnVal, toolCompatVal, toolShotVal, toolLimitsVal, toolRefreshVal;
     private Switch toolFloatSwitch;
@@ -191,6 +192,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
     @Override
     public void onUpdate(Analyzer.Result r) {
         result = r;
+        connMode = r.snap.optString("mode");
+        updateSettingsConn();
         navDot(PAGE_MONITOR, r.badCount > 0);
         navDot(PAGE_DRAIN, drainPage.hasBad());
         if (page != PAGE_MONITOR) {
@@ -210,7 +213,11 @@ public class MainActivity extends Activity implements Monitor.Listener {
     @Override
     public void onStatus(String msg, boolean error) {
         banner(msg, error ? u.bad : u.warn);
-        if (error) chip("");
+        if (error) {
+            connMode = "";
+            chip("");
+            updateSettingsConn();
+        }
     }
 
     /** 不在监控页时放慢采样（5 秒），只用于保持连接状态与导航提示点。 */
@@ -865,28 +872,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return r;
     }
 
-    /** 菜单卡片：左侧彩色图标 + 标题 + 描述 + 右箭头。desc 由调用方传入以便动态更新。 */
-    private View menuCard(int icon, int tint, String title, TextView desc, Runnable onClick) {
-        LinearLayout r = u.row();
-        r.setPadding(u.dp(16), u.dp(15), u.dp(16), u.dp(15));
-        r.setBackground(u.ripple(u.card(u.dp(18))));
-        FrameLayout ib = new FrameLayout(this);
-        ib.setBackground(Ui.round(Ui.tint(tint), u.dp(14)));
-        ImageView iv = new ImageView(this);
-        iv.setImageResource(icon);
-        iv.setColorFilter(tint);
-        ib.addView(iv, new FrameLayout.LayoutParams(u.dp(24), u.dp(24), Gravity.CENTER));
-        r.addView(ib, Ui.lp(u.dp(46), u.dp(46), 0, 0, u.dp(14), 0));
-        LinearLayout c = u.col();
-        c.addView(u.text(title, 16, u.fg, true));
-        desc.setLineSpacing(u.dp(1), 1f);
-        c.addView(desc, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
-        r.addView(c, Ui.weight(1));
-        r.addView(u.text("›", 22, u.dim, true), Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
-        r.setOnClickListener(v -> onClick.run());
-        return r;
-    }
-
     private static boolean setTextIfChanged(TextView tv, CharSequence text) {
         CharSequence cur = tv.getText();
         if (TextUtils.equals(cur, text)) return false;
@@ -958,6 +943,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         connMode = mode;
         boolean shell = "shell".equals(mode);
         chip(mode);
+        updateSettingsConn();
         JSONObject dev = s.optJSONObject("device");
         if (dev != null) {
             String kRaw = dev.optString("kernel");
@@ -1657,8 +1643,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
         sv.setFillViewport(true);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout col = u.col();
-        col.setPadding(u.dp(16), u.dp(14), u.dp(16), u.dp(24));
-        col.addView(u.text(L.s(R.string.page_settings), 24, u.fg, true));
+        col.setPadding(u.dp(16), u.dp(10), u.dp(16), u.dp(20));
+        col.addView(u.text(L.s(R.string.page_settings), 22, u.fg, true));
         settingsBody = u.col();
         col.addView(settingsBody, new LinearLayout.LayoutParams(-1, -2));
         sv.addView(col, new ViewGroup.LayoutParams(-1, -2));
@@ -1666,7 +1652,169 @@ public class MainActivity extends Activity implements Monitor.Listener {
     }
 
     private void settingsSection(String title) {
-        settingsBody.addView(u.sectionTitle(title), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
+        settingsBody.addView(u.sectionTitle(title), Ui.lp(-1, -2, 0, u.dp(14), 0, u.dp(6)));
+    }
+
+    private LinearLayout settingsGroupCard(View... rows) {
+        LinearLayout card = u.col();
+        card.setBackground(u.card(u.dp(16)));
+        card.setClipToOutline(true);
+        for (int i = 0; i < rows.length; i++) {
+            if (i > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(u.stroke);
+                card.addView(div, Ui.lp(-1, u.dp(1), u.dp(14), 0, u.dp(14), 0));
+            }
+            card.addView(rows[i], new LinearLayout.LayoutParams(-1, -2));
+        }
+        return card;
+    }
+
+    private View settingsValueRow(String title, TextView sub, TextView val, Runnable onClick) {
+        LinearLayout r = u.row();
+        r.setMinimumHeight(u.dp(50));
+        r.setPadding(u.dp(14), u.dp(12), u.dp(12), u.dp(12));
+        r.setBackground(rippleMask(0));
+        LinearLayout c = u.col();
+        TextView tv = u.text(title, 15, u.fg, true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(tv);
+        if (sub != null) {
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            c.addView(sub, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        }
+        r.addView(c, Ui.weight(1));
+        if (val != null) {
+            val.setSingleLine(true);
+            val.setFontFeatureSettings("tnum");
+            r.addView(val, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+        }
+        r.addView(u.text("›", 18, u.dim, false), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+        r.setOnClickListener(v -> onClick.run());
+        return r;
+    }
+
+    private View settingsSwitchRow(String title, String desc, boolean checked, OnToggle l) {
+        LinearLayout r = u.row();
+        r.setMinimumHeight(u.dp(52));
+        r.setPadding(u.dp(14), u.dp(12), u.dp(12), u.dp(12));
+        r.setBackground(rippleMask(0));
+        LinearLayout c = u.col();
+        c.addView(u.text(title, 15, u.fg, true));
+        TextView d = u.text(desc, 12, u.dim, false);
+        d.setLineSpacing(u.dp(1), 1f);
+        c.addView(d, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        r.addView(c, Ui.weight(1));
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener((b, on) -> l.onToggle(on));
+        r.addView(sw, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+        r.setOnClickListener(v -> sw.toggle());
+        return r;
+    }
+
+    private View settingsRulesRow() {
+        LinearLayout wrap = u.col();
+        LinearLayout head = u.row();
+        head.setMinimumHeight(u.dp(50));
+        head.setPadding(u.dp(14), u.dp(12), u.dp(12), u.dp(12));
+        head.setBackground(rippleMask(0));
+        head.addView(u.text(L.s(R.string.set_sec_rules), 15, u.fg, true), Ui.weight(1));
+        TextView chev = u.text("⌄", 16, u.dim, false);
+        chev.setGravity(Gravity.CENTER);
+        head.addView(chev, Ui.lp(u.dp(16), u.dp(20), u.dp(6), 0, 0, 0));
+        wrap.addView(head, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout detail = u.col();
+        detail.setPadding(u.dp(14), 0, u.dp(14), u.dp(12));
+        detail.setVisibility(View.GONE);
+        detail.addView(u.note(L.s(R.string.rules_text), u.dim));
+        wrap.addView(detail, new LinearLayout.LayoutParams(-1, -2));
+
+        head.setOnClickListener(v -> {
+            boolean show = detail.getVisibility() != View.VISIBLE;
+            detail.setVisibility(show ? View.VISIBLE : View.GONE);
+            chev.setRotation(show ? 180f : 0f);
+        });
+        return wrap;
+    }
+
+    private View settingsActionRow(String label, int color, Runnable onClick) {
+        TextView b = u.text(label, 15, color, true);
+        b.setGravity(Gravity.CENTER);
+        b.setMinimumHeight(u.dp(50));
+        b.setPadding(u.dp(14), u.dp(13), u.dp(14), u.dp(13));
+        b.setBackground(rippleMask(0));
+        b.setOnClickListener(v -> onClick.run());
+        return b;
+    }
+
+    private String connText() {
+        return L.s("root".equals(connMode) ? R.string.conn_root
+                : "shell".equals(connMode) ? R.string.conn_shizuku : R.string.conn_none);
+    }
+
+    private int connColor() {
+        return "root".equals(connMode) ? u.good : "shell".equals(connMode) ? u.accent : u.dim;
+    }
+
+    private void updateSettingsConn() {
+        if (settingsConnDesc == null) return;
+        setTextIfChanged(settingsConnDesc, connText());
+        settingsConnDesc.setTextColor(connColor());
+    }
+
+    private String currentModeLabel() {
+        String cur = prefs.getString("work_mode", "auto");
+        int idx = java.util.Arrays.asList(Monitor.MODES).indexOf(cur);
+        return L.s(MODE_NAMES[idx < 0 ? 0 : idx]);
+    }
+
+    private void updateSettingsMode() {
+        if (settingsModeVal != null) setTextIfChanged(settingsModeVal, currentModeLabel());
+    }
+
+    private void openWorkModeSheet() {
+        String cur = prefs.getString("work_mode", "auto");
+        Sheet s = new Sheet(this, u).title(L.s(R.string.set_work_mode), connText());
+        LinearLayout group = u.col();
+        group.setBackground(Ui.round(u.sunken, u.dp(14)));
+        group.setClipToOutline(true);
+        for (int i = 0; i < Monitor.MODES.length; i++) {
+            final int idx = i;
+            final String mode = Monitor.MODES[i];
+            boolean sel = mode.equals(cur);
+            if (i > 0) {
+                View div = new View(this);
+                div.setBackgroundColor(u.stroke);
+                group.addView(div, Ui.lp(-1, u.dp(1), u.dp(46), 0, u.dp(14), 0));
+            }
+            LinearLayout r = u.row();
+            r.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
+            r.setBackground(rippleMask(0));
+            View ind = new View(this);
+            ind.setBackground(radio(sel));
+            r.addView(ind, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
+            LinearLayout c = u.col();
+            c.addView(u.text(L.s(MODE_NAMES[i]), 15, sel ? u.accent : u.fg, true));
+            TextView d = u.text(L.s(MODE_DESCS[i]), 12, u.dim, false);
+            d.setLineSpacing(u.dp(1), 1f);
+            c.addView(d, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+            r.addView(c, Ui.weight(1));
+            r.setOnClickListener(v -> {
+                s.dismiss();
+                if (mode.equals(prefs.getString("work_mode", "auto"))) return;
+                prefs.edit().putString("work_mode", mode).apply();
+                updateSettingsMode();
+                mon.reconnect();
+                snack(L.s(R.string.mode_switched, L.s(MODE_NAMES[idx])), true);
+            });
+            group.addView(r, new LinearLayout.LayoutParams(-1, -2));
+        }
+        s.add(group, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+        s.action(L.s(R.string.cancel), Sheet.NORMAL, null).show();
     }
 
     /** 重建设置页内容（每次进入设置页时调用）。 */
@@ -1674,106 +1822,74 @@ public class MainActivity extends Activity implements Monitor.Listener {
         LinearLayout s = settingsBody;
         s.removeAllViews();
 
-        settingsSection(L.s(R.string.set_language));
-        s.addView(languageRow());
+        // 常规：语言 + 工作模式（含实时连接状态）
+        settingsSection(L.s(R.string.set_sec_general));
+        TextView langVal = u.text(languageName(L.tag(this)), 13, u.dim, false);
+        settingsConnDesc = u.text(connText(), 12, connColor(), false);
+        settingsModeVal = u.text(currentModeLabel(), 13, u.accent, true);
+        s.addView(settingsGroupCard(
+                settingsValueRow(L.s(R.string.set_language), null, langVal, this::openLanguageSheet),
+                settingsValueRow(L.s(R.string.set_work_mode), settingsConnDesc, settingsModeVal, this::openWorkModeSheet)
+        ));
 
-        settingsSection(L.s(R.string.set_work_mode));
-        String conn = L.s("root".equals(connMode) ? R.string.conn_root : "shell".equals(connMode) ? R.string.conn_shizuku : R.string.conn_none);
-        List<View[]> opts = new ArrayList<>();
-        for (int i = 0; i < Monitor.MODES.length; i++) {
-            final String mode = Monitor.MODES[i];
-            LinearLayout r = u.row();
-            r.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
-            View ind = new View(this);
-            r.addView(ind, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
-            LinearLayout c = u.col();
-            c.addView(u.text(L.s(MODE_NAMES[i]), 15, u.fg, true));
-            TextView d = u.text(L.s(MODE_DESCS[i]), 12, u.dim, false);
-            d.setLineSpacing(u.dp(1), 1f);
-            c.addView(d, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
-            r.addView(c, Ui.weight(1));
-            opts.add(new View[]{r, ind});
-            s.addView(r, Ui.lp(-1, -2, 0, i > 0 ? u.dp(8) : 0, 0, 0));
-            r.setTag(mode);
-        }
-        Runnable paint = () -> {
-            String m = prefs.getString("work_mode", "auto");
-            for (View[] o : opts) {
-                boolean sel = m.equals(o[0].getTag());
-                GradientDrawable g = sel ? Ui.round(Ui.tint(u.accent), u.dp(16)) : u.card(u.dp(16));
-                if (sel) g.setStroke(u.dp(1), Ui.alpha(u.accent, 0x99));
-                o[0].setBackground(u.ripple(g));
-                o[1].setBackground(radio(sel));
-            }
-        };
-        for (View[] o : opts) {
-            o[0].setOnClickListener(v -> {
-                String m = (String) v.getTag();
-                if (m.equals(prefs.getString("work_mode", "auto"))) return;
-                prefs.edit().putString("work_mode", m).apply();
-                paint.run();
-                mon.reconnect(); // 关闭当前会话，按新模式重连
-                snack(L.s(R.string.mode_switched, L.s(MODE_NAMES[java.util.Arrays.asList(Monitor.MODES).indexOf(m)])), true);
-            });
-        }
-        paint.run();
-        s.addView(u.text(conn, 12, u.dim, false), Ui.lp(-1, -2, u.dp(4), u.dp(8), 0, 0));
+        // 监测与分析
+        settingsSection(L.s(R.string.set_sec_monitor));
+        s.addView(settingsGroupCard(
+                settingsSwitchRow(L.s(R.string.watch_title), L.s(R.string.set_watch_desc),
+                        DrainWatcher.enabled(this), on -> DrainWatcher.setEnabled(this, on)),
+                settingsSwitchRow(L.s(R.string.set_autoprof), L.s(R.string.set_autoprof_desc),
+                        mon.autoProfEnabled(), on -> mon.setAutoProf(on))
+        ));
 
-        settingsSection(L.s(R.string.dp_title));
-        s.addView(switchRow(L.s(R.string.watch_title), L.s(R.string.set_watch_desc),
-                DrainWatcher.enabled(this), on -> DrainWatcher.setEnabled(this, on)));
-
-        settingsSection(L.s(R.string.set_sec_lsp));
-        s.addView(switchRow(L.s(R.string.set_autoprof), L.s(R.string.set_autoprof_desc),
-                mon.autoProfEnabled(), on -> mon.setAutoProf(on)));
-
+        // 一键清理
         settingsSection(L.s(R.string.clean_action));
-        s.addView(switchRow(L.s(R.string.set_clean_fg), L.s(R.string.set_clean_fg_desc),
-                prefs.getBoolean("clean_foreground", false),
-                on -> prefs.edit().putBoolean("clean_foreground", on).apply()));
-        s.addView(switchRow(L.s(R.string.set_clean_disable), L.s(R.string.set_clean_disable_desc),
-                prefs.getBoolean("clean_disable_modules", false),
-                on -> prefs.edit().putBoolean("clean_disable_modules", on).apply()), Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
+        s.addView(settingsGroupCard(
+                settingsSwitchRow(L.s(R.string.set_clean_fg), L.s(R.string.set_clean_fg_desc),
+                        prefs.getBoolean("clean_foreground", false),
+                        on -> prefs.edit().putBoolean("clean_foreground", on).apply()),
+                settingsSwitchRow(L.s(R.string.set_clean_disable), L.s(R.string.set_clean_disable_desc),
+                        prefs.getBoolean("clean_disable_modules", false),
+                        on -> prefs.edit().putBoolean("clean_disable_modules", on).apply())
+        ));
 
-        settingsSection(L.s(R.string.set_sec_rules));
-        s.addView(u.note(L.s(R.string.rules_text), u.dim));
-
-        settingsSection(L.s(R.string.set_sec_system));
-        TextView softReboot = u.text(L.s(R.string.soft_reboot_phone), 15, u.warn, true);
-        softReboot.setGravity(Gravity.CENTER);
-        softReboot.setPadding(0, u.dp(13), 0, u.dp(13));
-        softReboot.setBackground(u.ripple(Ui.round(Ui.tint(u.warn), u.dp(16))));
-        softReboot.setOnClickListener(v -> confirm(L.s(R.string.soft_reboot_confirm),
-                L.s(R.string.soft_reboot_msg), L.s(R.string.soft_reboot), () -> run("SOFT_REBOOT")));
-        s.addView(softReboot, Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
-        TextView reboot = u.text(L.s(R.string.reboot_phone), 15, u.bad, true);
-        reboot.setGravity(Gravity.CENTER);
-        reboot.setPadding(0, u.dp(13), 0, u.dp(13));
-        reboot.setBackground(u.ripple(Ui.round(Ui.tint(u.bad), u.dp(16))));
-        reboot.setOnClickListener(v -> confirm(L.s(R.string.reboot_confirm),
-                L.s(R.string.reboot_msg), L.s(R.string.reboot), () -> run("REBOOT")));
-        s.addView(reboot);
-
+        // 关于：判定规则（点击展开）+ 检查更新
         String ver = "";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
         String installed = ver;
-        updateStatus = u.text(checkingUpdate ? L.s(R.string.update_checking) : L.s(R.string.update_installed, installed),
-                12, u.dim, false);
-        s.addView(menuCard(R.drawable.ic_refresh, u.accent, L.s(R.string.update_check_title), updateStatus,
-                () -> checkForUpdate(installed)), Ui.lp(-1, -2, 0, u.dp(16), 0, 0));
+        settingsSection(L.s(R.string.set_sec_about));
+        updateStatus = u.text(checkingUpdate ? L.s(R.string.update_checking) : "v" + installed,
+                13, checkingUpdate ? u.accent : u.dim, false);
+        s.addView(settingsGroupCard(
+                settingsRulesRow(),
+                settingsValueRow(L.s(R.string.update_check_title), null, updateStatus,
+                        () -> checkForUpdate(installed))
+        ));
+
+        // 系统操作：单张扁平卡内嵌热重启与重启手机
+        settingsSection(L.s(R.string.set_sec_system));
+        s.addView(settingsGroupCard(
+                settingsActionRow(L.s(R.string.soft_reboot_phone), u.warn,
+                        () -> confirm(L.s(R.string.soft_reboot_confirm),
+                                L.s(R.string.soft_reboot_msg), L.s(R.string.soft_reboot), () -> run("SOFT_REBOOT"))),
+                settingsActionRow(L.s(R.string.reboot_phone), u.bad,
+                        () -> confirm(L.s(R.string.reboot_confirm),
+                                L.s(R.string.reboot_msg), L.s(R.string.reboot), () -> run("REBOOT")))
+        ));
+
         TextView about = u.text(L.s(R.string.about_text, ver), 12, u.dim, false);
         about.setGravity(Gravity.CENTER);
         about.setLineSpacing(u.dp(2), 1f);
-        s.addView(about, Ui.lp(-1, -2, 0, u.dp(24), 0, 0));
+        s.addView(about, Ui.lp(-1, -2, 0, u.dp(18), 0, 0));
     }
 
     private void checkForUpdate(String installed) {
         if (checkingUpdate) return;
         checkingUpdate = true;
         updateStatus.setText(L.s(R.string.update_checking));
+        updateStatus.setTextColor(u.accent);
         new Thread(() -> {
             ReleaseUpdate found = null;
             try {
@@ -1785,7 +1901,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
             ui.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 checkingUpdate = false;
-                updateStatus.setText(L.s(R.string.update_installed, installed));
+                updateStatus.setText("v" + installed);
+                updateStatus.setTextColor(u.dim);
                 if (page != PAGE_SETTINGS) return;
                 if (release == null) {
                     snack(L.s(R.string.update_check_failed), false);
@@ -1809,17 +1926,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
     }
 
     // ------------------------------------------------------------------ 语言
-
-    /** 设置页的语言行：显示当前语言，点击弹出选择面板。 */
-    private View languageRow() {
-        LinearLayout r = u.row();
-        r.setPadding(u.dp(14), u.dp(14), u.dp(14), u.dp(14));
-        r.setBackground(u.ripple(u.card(u.dp(16))));
-        r.addView(u.text(languageName(L.tag(this)), 15, u.fg, true), Ui.weight(1));
-        r.addView(u.text("›", 20, u.dim, true), Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
-        r.setOnClickListener(v -> openLanguageSheet());
-        return r;
-    }
 
     private static String languageName(String tag) {
         int i = java.util.Arrays.asList(L.TAGS).indexOf(tag);

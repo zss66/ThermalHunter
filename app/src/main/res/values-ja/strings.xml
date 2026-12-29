@@ -648,4 +648,7 @@
     <string name="tool_none_limited">制限なし</string>
     <string name="tool_refresh_active_sub">アプリ実行中に維持</string>
     <string name="tool_float_sub">任意の画面上に温度と発熱源を表示</string>
+    <string name="set_sec_general">一般</string>
+    <string name="set_sec_monitor">監視と分析</string>
+    <string name="set_sec_about">このアプリについて</string>
 </resources>

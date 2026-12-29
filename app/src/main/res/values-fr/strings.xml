@@ -648,4 +648,7 @@
     <string name="tool_none_limited">Aucune</string>
     <string name="tool_refresh_active_sub">Maintenu tant que l’app est ouverte</string>
     <string name="tool_float_sub">Afficher température et sources de chaleur en superposition</string>
+    <string name="set_sec_general">Général</string>
+    <string name="set_sec_monitor">Surveillance et analyse</string>
+    <string name="set_sec_about">À propos</string>
 </resources>

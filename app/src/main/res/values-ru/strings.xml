@@ -648,4 +648,7 @@
     <string name="tool_none_limited">Нет</string>
     <string name="tool_refresh_active_sub">Активно, пока открыто приложение</string>
     <string name="tool_float_sub">Показывать температуру и источники нагрева поверх окон</string>
+    <string name="set_sec_general">Общие</string>
+    <string name="set_sec_monitor">Мониторинг и анализ</string>
+    <string name="set_sec_about">О приложении</string>
 </resources>

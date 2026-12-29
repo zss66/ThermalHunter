@@ -648,4 +648,7 @@
     <string name="tool_none_limited">제한 없음</string>
     <string name="tool_refresh_active_sub">앱 실행 중 유지</string>
     <string name="tool_float_sub">모든 화면 위에 온도와 발열원 표시</string>
+    <string name="set_sec_general">일반</string>
+    <string name="set_sec_monitor">모니터링 및 분석</string>
+    <string name="set_sec_about">정보</string>
 </resources>

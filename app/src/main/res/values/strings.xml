@@ -648,4 +648,7 @@
     <string name="tool_none_limited">None</string>
     <string name="tool_refresh_active_sub">Held while app is running</string>
     <string name="tool_float_sub">Show temperature and heat sources over any screen</string>
+    <string name="set_sec_general">General</string>
+    <string name="set_sec_monitor">Monitoring &amp; analysis</string>
+    <string name="set_sec_about">About</string>
 </resources>
