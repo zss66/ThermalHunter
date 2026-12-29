@@ -60,6 +60,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private SharedPreferences prefs;
     private Ui u;
     private AppPicker appPicker;
+    private RootHideUi rootHideUi;
     private boolean checkingUpdate;
     private TextView updateStatus;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -90,7 +91,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private final View[][] navItems = new View[PAGE_NAMES.length][]; // {item, pill, icon, label, dot}
     private DrainPage drainPage;
     private LinearLayout settingsBody;
-    private TextView toolVpnDesc, toolCompatDesc, toolShotDesc, toolFloatDesc, toolRefreshDesc;
+    private TextView toolHideDesc, toolVpnDesc, toolCompatDesc, toolShotDesc, toolFloatDesc, toolRefreshDesc;
     private final EntityAdapter adapter = new EntityAdapter();
     private final Runnable hideSnack = () -> snack.animate().alpha(0f).translationY(20f).setDuration(200)
             .withEndAction(() -> snack.setVisibility(View.GONE)).start();
@@ -113,6 +114,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         getWindow().setStatusBarColor(u.bg);
         getWindow().setNavigationBarColor(u.card); // 与底部导航栏同色
         mon = Monitor.get(this);
+        rootHideUi = new RootHideUi(this, u, mon, appPicker, this::refreshToolDescs);
         setContentView(buildLayout());
         int p = savedInstanceState != null ? savedInstanceState.getInt(EXTRA_PAGE, PAGE_MONITOR)
                 : getIntent().getIntExtra(EXTRA_PAGE, PAGE_MONITOR);
@@ -482,6 +484,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
         col.addView(u.text(L.s(R.string.tools_sub), 12, u.dim, false), Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
 
         col.addView(u.sectionTitle(L.s(R.string.sec_app_compat)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
+        toolHideDesc = u.text(L.s(R.string.hide_summary_loading), 12, u.dim, false);
+        col.addView(menuCard(R.drawable.ic_shield, u.accent, L.s(R.string.hide_title), toolHideDesc, () -> rootHideUi.open()),
+                Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
         toolVpnDesc = u.text(vpnHideSummary(), 12, u.dim, false);
         col.addView(menuCard(R.drawable.ic_vpn, u.good, L.s(R.string.vpn_hide), toolVpnDesc, this::openVpnHidePicker),
                 Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
@@ -514,7 +519,12 @@ public class MainActivity extends Activity implements Monitor.Listener {
         toolShotDesc.setText(shotSummary());
         toolRefreshDesc.setText(refreshSummary());
         updateFloatBtn();
-        CompatFix.query((ok, msg, st) -> toolCompatDesc.setText(ok ? CompatFix.desc(st) : L.s(R.string.need_root_tap)));
+        if (rootHideUi != null && toolHideDesc != null) {
+            rootHideUi.querySummary(s -> {
+                if (!isFinishing() && !isDestroyed() && toolHideDesc != null) toolHideDesc.setText(s);
+            });
+        }
+        CompatFix.query((ok, msg, st) -> toolCompatDesc.setText(ok ? compatDesc(st) : L.s(R.string.need_root_tap)));
     }
 
     private String refreshSummary() {
@@ -1329,6 +1339,13 @@ public class MainActivity extends Activity implements Monitor.Listener {
         s.addView(u.note(L.s(R.string.rules_text), u.dim));
 
         settingsSection(L.s(R.string.set_sec_system));
+        TextView softReboot = u.text(L.s(R.string.soft_reboot_phone), 15, u.warn, true);
+        softReboot.setGravity(Gravity.CENTER);
+        softReboot.setPadding(0, u.dp(13), 0, u.dp(13));
+        softReboot.setBackground(u.ripple(Ui.round(Ui.tint(u.warn), u.dp(16))));
+        softReboot.setOnClickListener(v -> confirm(L.s(R.string.soft_reboot_confirm),
+                L.s(R.string.soft_reboot_msg), L.s(R.string.soft_reboot), () -> run("SOFT_REBOOT")));
+        s.addView(softReboot, Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
         TextView reboot = u.text(L.s(R.string.reboot_phone), 15, u.bad, true);
         reboot.setGravity(Gravity.CENTER);
         reboot.setPadding(0, u.dp(13), 0, u.dp(13));
@@ -1519,22 +1536,39 @@ public class MainActivity extends Activity implements Monitor.Listener {
             Sheet s = new Sheet(this, u).title(L.s(R.string.compat_title),
                     L.s(st.active ? R.string.compat_cur_on : R.string.compat_cur_off));
             s.add(u.note(L.s(R.string.compat_explain), u.dim));
+            if (!st.active && st.residueExists) {
+                s.add(u.note(L.s(R.string.compat_residue_warn), u.warn));
+            }
             if (st.active) {
                 s.action(L.s(R.string.compat_disable), Sheet.DANGER, () -> runCompat(false));
                 s.action(L.s(R.string.done), Sheet.NORMAL, null);
             } else {
-                s.action(L.s(R.string.compat_enable), Sheet.PRIMARY, () -> runCompat(true));
+                if (st.residueExists) {
+                    s.action(L.s(R.string.compat_clean_residue), Sheet.PRIMARY, () -> runCompat(false));
+                }
+                s.action(L.s(R.string.compat_enable), Sheet.DANGER, () ->
+                        confirm(L.s(R.string.compat_enable_warn_title),
+                                L.s(R.string.compat_enable_warn_msg),
+                                L.s(R.string.compat_enable_confirm),
+                                () -> runCompat(true)));
                 s.action(L.s(R.string.cancel), Sheet.NORMAL, null);
             }
             s.show();
         });
     }
 
+    private String compatDesc(CompatFix.Status st) {
+        if (st != null && !st.active && st.residueExists) {
+            return L.s(R.string.compat_desc_residue);
+        }
+        return CompatFix.desc(st);
+    }
+
     private void runCompat(boolean enable) {
         snack(L.s(enable ? R.string.enabling : R.string.restoring), true);
         CompatFix.set(enable, (ok, msg, st) -> {
             snack(msg, ok);
-            if (st != null) toolCompatDesc.setText(CompatFix.desc(st));
+            if (st != null) toolCompatDesc.setText(compatDesc(st));
             else toolCompatDesc.setText(ok ? CompatFix.desc(null) : L.s(R.string.need_root_tap));
         });
     }
@@ -1566,7 +1600,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
                         + "chown system:system /data/system/thermalhunter; "
                         + "chmod 700 /data/system/thermalhunter; echo '" + b64
                         + "' | base64 -d > /data/system/thermalhunter/vpnhide.json; "
-                        + "chmod 644 /data/system/thermalhunter/vpnhide.json";
+                        + "chown system:system /data/system/thermalhunter/vpnhide.json; "
+                        + "chmod 600 /data/system/thermalhunter/vpnhide.json";
                 Process pr = new ProcessBuilder("su", "-c", cmd).start();
                 if (!pr.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) pr.destroyForcibly();
             } catch (Throwable ignored) {
@@ -1583,7 +1618,18 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return n == 0 ? L.s(R.string.none_selected) : L.s(R.string.vpn_enabled_n, n);
     }
 
-    private void openVpnHidePicker() {
+    int mergeVpnHidePkgs(java.util.Set<String> pkgs) {
+        if (pkgs == null || pkgs.isEmpty()) return 0;
+        java.util.Set<String> cur = vpnHidePkgs();
+        int before = cur.size();
+        cur.addAll(pkgs);
+        hidePrefs().edit().putStringSet("vpn_pkgs", cur).commit();
+        syncVpnHideConfig();
+        if (toolVpnDesc != null) toolVpnDesc.setText(vpnHideSummary());
+        return cur.size() - before;
+    }
+
+    void openVpnHidePicker() {
         openAppPicker(L.s(R.string.vpn_hide), L.s(R.string.vpn_sub), L.s(R.string.vpn_note),
                 vpnHidePkgs(), working -> {
                     hidePrefs().edit().putStringSet("vpn_pkgs", working).commit();
@@ -1627,7 +1673,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
                         + "chown system:system /data/system/thermalhunter; "
                         + "chmod 700 /data/system/thermalhunter; echo '" + b64
                         + "' | base64 -d > /data/system/thermalhunter/screenshot.json; "
-                        + "chmod 644 /data/system/thermalhunter/screenshot.json";
+                        + "chown system:system /data/system/thermalhunter/screenshot.json; "
+                        + "chmod 600 /data/system/thermalhunter/screenshot.json";
                 Process pr = new ProcessBuilder("su", "-c", cmd).start();
                 if (!pr.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) pr.destroyForcibly();
             } catch (Throwable ignored) {
