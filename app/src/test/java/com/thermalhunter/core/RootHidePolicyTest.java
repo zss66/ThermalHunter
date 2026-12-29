@@ -31,6 +31,8 @@ public class RootHidePolicyTest {
         assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("moe.shizuku.privileged.api"));
         assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.termux"));
         assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("bin.mt.plus"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.reqable.android"));
+        assertFalse(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.Reqable.android"));
         assertFalse(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("android"));
         assertFalse(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("system"));
 

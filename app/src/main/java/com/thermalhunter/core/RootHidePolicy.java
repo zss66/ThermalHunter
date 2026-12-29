@@ -86,7 +86,7 @@ public final class RootHidePolicy {
             "com.v2ray.ang",
             "moe.nb4a",
             "com.metacubex.clash.meta",
-            "com.Reqable.android",
+            "com.reqable.android",
             "com.guoshi.httpcanary",
             "app.greyshirts.sslcapture"
     )));
