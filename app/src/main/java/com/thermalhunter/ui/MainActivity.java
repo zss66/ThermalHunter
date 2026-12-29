@@ -21,6 +21,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -79,8 +80,26 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private ImageView floatBtn;
     private TextView profStatus;
     private final int[] tabCounts = new int[TABS.length];
-    // 只在状态变化时重设背景，避免每次刷新都重绘
+    private final int[] lastTabCounts = new int[]{-1, -1, -1, -1};
+    // 只在状态变化时重设背景/文字，避免每次刷新触发全树 requestLayout
     private int lastCleanState = -1;
+    private int lastSelectedTab = -1;
+    private int lastHeroHeatColor;
+    private String lastChipMode;
+    private String lastDeviceText;
+    private String lastBannerMsg;
+    private int lastBannerColor;
+    private int listScrollState = AbsListView.OnScrollListener.SCROLL_STATE_IDLE;
+    private Analyzer.Result pendingResult;
+    private boolean monitorDirty;
+    private final Runnable flushPending = () -> {
+        if (listScrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+                && page == PAGE_MONITOR && pendingResult != null) {
+            Analyzer.Result r = pendingResult;
+            pendingResult = null;
+            render(r);
+        }
+    };
     private final TextView[] tabViews = new TextView[TABS.length];
     private final View[] tabIndicators = new View[TABS.length];
     private ListView list;
@@ -112,7 +131,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         u = new Ui(this);
         appPicker = new AppPicker(this, u);
-        ui.postDelayed(appPicker::warm, 500);
         getWindow().setStatusBarColor(u.bg);
         getWindow().setNavigationBarColor(u.card); // 与底部导航栏同色
         mon = Monitor.get(this);
@@ -155,6 +173,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     @Override
     protected void onPause() {
         super.onPause();
+        ui.removeCallbacks(flushPending);
         mon.removeListener(this);
         FloatService.stateListener = null;
     }
@@ -168,6 +187,20 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
     @Override
     public void onUpdate(Analyzer.Result r) {
+        result = r;
+        navDot(PAGE_MONITOR, r.badCount > 0);
+        navDot(PAGE_DRAIN, drainPage.hasBad());
+        if (page != PAGE_MONITOR) {
+            monitorDirty = true;
+            return;
+        }
+        // 列表正在手指拖动或惯性滑动时暂存快照，停稳后再刷，杜绝滚动中途卡顿与跳动
+        if (listScrollState != AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+            pendingResult = r;
+            return;
+        }
+        pendingResult = null;
+        monitorDirty = false;
         render(r);
     }
 
@@ -183,10 +216,10 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return page == PAGE_MONITOR;
     }
 
-    /** 只有主界面需要 LSP 模块自动归因；离开界面（只剩悬浮窗）后 root 端会停止采样。 */
+    /** 仅在监控页查看 KSU/LSP 模块标签时请求 simpleperf 自动归因，平时零开销。 */
     @Override
     public boolean wantsProfiling() {
-        return true;
+        return Monitor.wantsProfilingFor(page == PAGE_MONITOR, tab);
     }
 
     Monitor mon() {
@@ -297,14 +330,22 @@ public class MainActivity extends Activity implements Monitor.Listener {
             ((ImageView) n[2]).setColorFilter(sel ? u.accent : u.dim);
             ((TextView) n[3]).setTextColor(sel ? u.accent : u.dim);
         }
+        if (p == PAGE_MONITOR && (monitorDirty || pendingResult != null) && result != null) {
+            monitorDirty = false;
+            pendingResult = null;
+            render(result);
+        }
         if (p == PAGE_DRAIN) drainPage.onShown();
         if (p == PAGE_SETTINGS) fillSettings(); // 每次进入重建，开关状态与其他页保持一致
-        if (p == PAGE_TOOLS) refreshToolDescs();
-        mon.kick(); // 采样间隔可能变化
+        if (p == PAGE_TOOLS) {
+            appPicker.warm();
+            refreshToolDescs();
+        }
+        mon.kick(); // 采样间隔或自动归因需求可能变化
     }
 
     private void navDot(int p, boolean on) {
-        navItems[p][4].setVisibility(on ? View.VISIBLE : View.GONE);
+        setVis(navItems[p][4], on ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -477,9 +518,11 @@ public class MainActivity extends Activity implements Monitor.Listener {
             cell.addView(ind, Ui.lp(u.dp(28), u.dp(2.5f), 0, 0, 0, 0));
             cell.setOnClickListener(v -> {
                 if (tab == idx) return;
+                boolean prevProf = wantsProfiling();
                 tab = idx;
                 updateTabs();
                 if (result != null) render(result);
+                if (wantsProfiling() != prevProf) mon.kick();
             });
             tabViews[i] = t;
             tabIndicators[i] = ind;
@@ -512,6 +555,20 @@ public class MainActivity extends Activity implements Monitor.Listener {
         footer.addView(emptyText, new LinearLayout.LayoutParams(-1, -2));
         list.addFooterView(footer, null, false);
         list.setAdapter(adapter);
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                listScrollState = scrollState;
+                ui.removeCallbacks(flushPending);
+                if (scrollState == SCROLL_STATE_IDLE && pendingResult != null) {
+                    ui.postDelayed(flushPending, 120);
+                }
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+            }
+        });
         list.setOnItemClickListener((p, v, pos, id) -> {
             Object o = p.getItemAtPosition(pos);
             if (o instanceof Entity) showDetail((Entity) o);
@@ -639,27 +696,52 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return r;
     }
 
+    private static boolean setTextIfChanged(TextView tv, CharSequence text) {
+        CharSequence cur = tv.getText();
+        if (TextUtils.equals(cur, text)) return false;
+        tv.setText(text);
+        return true;
+    }
+
+    private static void setVis(View v, int vis) {
+        if (v.getVisibility() != vis) v.setVisibility(vis);
+    }
+
     private void updateTabs() {
         for (int i = 0; i < tabViews.length; i++) {
             boolean sel = i == tab;
-            tabViews[i].setText(tabCounts[i] > 0 ? L.s(TABS[i]) + " " + tabCounts[i] : L.s(TABS[i]));
-            tabViews[i].setTextColor(sel ? u.accent : u.dim);
-            tabViews[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            tabIndicators[i].setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+            boolean selChanged = (i == tab) != (i == lastSelectedTab);
+            if (lastTabCounts[i] != tabCounts[i]) {
+                lastTabCounts[i] = tabCounts[i];
+                setTextIfChanged(tabViews[i], tabCounts[i] > 0 ? L.s(TABS[i]) + " " + tabCounts[i] : L.s(TABS[i]));
+            }
+            if (lastSelectedTab < 0 || selChanged) {
+                tabViews[i].setTextColor(sel ? u.accent : u.dim);
+                tabViews[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                setVis(tabIndicators[i], sel ? View.VISIBLE : View.INVISIBLE);
+            }
         }
+        lastSelectedTab = tab;
     }
 
     private void banner(String msg, int color) {
-        banner.setText(msg);
+        String safe = msg == null ? "" : msg;
+        if (safe.equals(lastBannerMsg) && color == lastBannerColor) return;
+        lastBannerMsg = safe;
+        lastBannerColor = color;
+        setTextIfChanged(banner, safe);
         banner.setTextColor(color);
         banner.setBackground(Ui.round(Ui.tint(color), u.dp(14)));
-        banner.setVisibility(msg == null || msg.isEmpty() ? View.GONE : View.VISIBLE);
+        setVis(banner, safe.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     /** 顶栏模式标签：root / shell / 未连接。 */
     private void chip(String mode) {
-        int col = "root".equals(mode) ? u.good : "shell".equals(mode) ? u.accent : u.dim;
-        modeChip.setText("root".equals(mode) ? "ROOT" : "shell".equals(mode) ? "SHIZUKU" : L.s(R.string.not_connected));
+        String safe = mode == null ? "" : mode;
+        if (safe.equals(lastChipMode)) return;
+        lastChipMode = safe;
+        int col = "root".equals(safe) ? u.good : "shell".equals(safe) ? u.accent : u.dim;
+        setTextIfChanged(modeChip, "root".equals(safe) ? "ROOT" : "shell".equals(safe) ? "SHIZUKU" : L.s(R.string.not_connected));
         modeChip.setTextColor(col);
         modeChip.setBackground(Ui.round(Ui.tint(col), u.dp(10)));
     }
@@ -696,35 +778,43 @@ public class MainActivity extends Activity implements Monitor.Listener {
             meta.add("Android " + dev.optString("android"));
             if (!kShort.isEmpty()) meta.add(kShort);
             if (!shell && !s.optString("rootImpl").isEmpty()) meta.add(s.optString("rootImpl"));
-            headDevice.setText(TextUtils.join(" · ", meta));
+            String devText = TextUtils.join(" · ", meta);
+            if (!devText.equals(lastDeviceText)) {
+                lastDeviceText = devText;
+                headDevice.setText(devText);
+            }
         }
 
         // 温度卡片（扁平中性卡片，仅温度主值与状态点按热力着色）
         Object[] mt = Ui.mainTemp(r);
         double mainTemp = (double) mt[0];
         boolean hasSoc = r.maxTemp > -999, hasSkin = r.skinTemp > -999;
-        heroLabel.setText((String) mt[1]);
-        heroTemp.setText(mainTemp > -999 ? Analyzer.fmt(mainTemp) + "°C" : "--");
+        setTextIfChanged(heroLabel, (String) mt[1]);
+        setTextIfChanged(heroTemp, mainTemp > -999 ? Analyzer.fmt(mainTemp) + "°C" : "--");
         List<String> tsub = new ArrayList<>();
         if (hasSoc && hasSkin) tsub.add(L.s(R.string.temp_skin_short, Analyzer.fmt(r.skinTemp)));
         if ((hasSoc || hasSkin) && r.batteryTemp > -999) tsub.add(L.s(R.string.temp_bat_short, Analyzer.fmt(r.batteryTemp)));
-        heroTempSub.setText(TextUtils.join(" · ", tsub));
+        setTextIfChanged(heroTempSub, TextUtils.join(" · ", tsub));
         double hot = Math.max(r.maxTemp, r.skinTemp);
         if (hot <= -999) hot = r.batteryTemp;
         int hc = u.heatColor(hot);
-        heroTemp.setTextColor(mainTemp > -999 ? hc : u.fg);
-        ((GradientDrawable) heroHeatDot.getBackground()).setColor(hc);
+        int tempColor = mainTemp > -999 ? hc : u.fg;
+        if (tempColor != lastHeroHeatColor) {
+            lastHeroHeatColor = tempColor;
+            heroTemp.setTextColor(tempColor);
+            ((GradientDrawable) heroHeatDot.getBackground()).setColor(hc);
+        }
         if (r.peakTemp > -999 && mainTemp > -999 && r.peakTemp >= mainTemp + 1.0) {
-            heroPeak.setText("↑" + Analyzer.fmt(r.peakTemp) + "°");
-            heroPeak.setVisibility(View.VISIBLE);
+            setTextIfChanged(heroPeak, "↑" + Analyzer.fmt(r.peakTemp) + "°");
+            setVis(heroPeak, View.VISIBLE);
         } else {
-            heroPeak.setVisibility(View.GONE);
+            setVis(heroPeak, View.GONE);
         }
         if (r.history.size() >= 2) {
             heroSparkline.setData(r.history, hc);
-            heroSparkline.setVisibility(View.VISIBLE);
+            setVis(heroSparkline, View.VISIBLE);
         } else {
-            heroSparkline.setVisibility(View.GONE);
+            setVis(heroSparkline, View.GONE);
         }
         JSONObject bat = s.optJSONObject("battery");
         if (bat != null) {
@@ -732,14 +822,14 @@ public class MainActivity extends Activity implements Monitor.Listener {
             long lv = bat.optLong("level", -1);
             String lvs = lv >= 0 ? lv + "%" : "--";
             if (r.discharging) {
-                heroPowerLabel.setText(L.s(R.string.power_discharge));
-                heroPower.setText(String.format(Locale.US, "%.2f W", bat.optLong("powerMw") / 1000.0));
-                heroPowerSub.setText(ma + " mA · " + L.s(R.string.battery_level, lvs));
+                setTextIfChanged(heroPowerLabel, L.s(R.string.power_discharge));
+                setTextIfChanged(heroPower, String.format(Locale.US, "%.2f W", bat.optLong("powerMw") / 1000.0));
+                setTextIfChanged(heroPowerSub, ma + " mA · " + L.s(R.string.battery_level, lvs));
             } else {
                 String st = bat.optString("status");
-                heroPowerLabel.setText(L.s("Full".equalsIgnoreCase(st) ? R.string.bat_full : st.isEmpty() ? R.string.bat_battery : R.string.bat_charging));
-                heroPower.setText(ma > 0 ? ma + " mA" : "--");
-                heroPowerSub.setText(L.s(R.string.battery_level, lvs));
+                setTextIfChanged(heroPowerLabel, L.s("Full".equalsIgnoreCase(st) ? R.string.bat_full : st.isEmpty() ? R.string.bat_battery : R.string.bat_charging));
+                setTextIfChanged(heroPower, ma > 0 ? ma + " mA" : "--");
+                setTextIfChanged(heroPowerSub, L.s(R.string.battery_level, lvs));
             }
         }
 
@@ -756,7 +846,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
             if (gpu.has("mhz")) g += " " + Ui.freq(gpu.optLong("mhz"));
             ls.add(g);
         }
-        loadSummary.setText(TextUtils.join("  ·  ", ls));
+        setTextIfChanged(loadSummary, TextUtils.join("  ·  ", ls));
         renderClusters(cpu == null ? null : cpu.optJSONArray("policies"));
 
         List<String> notes = new ArrayList<>();
@@ -774,16 +864,20 @@ public class MainActivity extends Activity implements Monitor.Listener {
         if (!shell && r.prof != null && !r.prof.optBoolean("ok") && mon.autoProfEnabled()) {
             notes.add(L.s(R.string.note_prof_unavail, r.prof.optString("error")));
         }
-        if (notes.isEmpty()) banner.setVisibility(View.GONE);
-        else banner(TextUtils.join("\n", notes), shell ? u.accent : u.warn);
+        if (notes.isEmpty()) {
+            lastBannerMsg = "";
+            setVis(banner, View.GONE);
+        } else {
+            banner(TextUtils.join("\n", notes), shell ? u.accent : u.warn);
+        }
 
         paintCleanCard(r.badCount);
         if (r.badCount > 0) {
-            cleanTitle.setText(L.s(R.string.clean_found, r.badCount));
-            cleanSub.setText(cleanPreview(r));
+            setTextIfChanged(cleanTitle, L.s(R.string.clean_found, r.badCount));
+            setTextIfChanged(cleanSub, cleanPreview(r));
         } else {
-            cleanTitle.setText(L.s(R.string.clean_none));
-            cleanSub.setText(L.s(R.string.clean_none_sub));
+            setTextIfChanged(cleanTitle, L.s(R.string.clean_none));
+            setTextIfChanged(cleanSub, L.s(R.string.clean_none_sub));
         }
         navDot(PAGE_MONITOR, r.badCount > 0);
         navDot(PAGE_DRAIN, drainPage.hasBad());
@@ -806,10 +900,10 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 }
         }
         adapter.set(items);
-        profStatus.setVisibility(tab == 2 && !shell ? View.VISIBLE : View.GONE);
-        if (tab == 2 && !shell) profStatus.setText(profStatusText(r));
-        emptyText.setText(emptyMessage(shell));
-        emptyText.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+        setVis(profStatus, tab == 2 && !shell ? View.VISIBLE : View.GONE);
+        if (tab == 2 && !shell) setTextIfChanged(profStatus, profStatusText(r));
+        setTextIfChanged(emptyText, emptyMessage(shell));
+        setVis(emptyText, items.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     /** 异常卡片的副标题：列出前几个可清理的异常对象名称（与 badCount / cleanTargets 口径一致）。 */
@@ -817,9 +911,10 @@ public class MainActivity extends Activity implements Monitor.Listener {
         List<String> names = new ArrayList<>();
         for (List<Entity> l : java.util.Arrays.asList(r.heat, r.ksu, r.lsp)) {
             for (Entity e : l) {
+                String lbl = u.labelCached(e);
                 if (e.level == Analyzer.BAD && !e.isProtected && !e.isSelf
-                        && names.size() < 3 && !names.contains(u.label(e))) {
-                    names.add(u.label(e));
+                        && names.size() < 3 && !names.contains(lbl)) {
+                    names.add(lbl);
                 }
             }
         }
@@ -873,19 +968,20 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 clusterRow.addView(t, lp);
             }
         }
-        clusterRow.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
+        setVis(clusterRow, n == 0 ? View.GONE : View.VISIBLE);
         for (int i = 0; i < n; i++) {
             JSONObject o = pol.optJSONObject(i);
             if (o == null) continue;
             Object[] v = (Object[]) clusterRow.getChildAt(i).getTag();
             long cur = o.optLong("cur"), max = o.optLong("max"), limit = o.optLong("limit");
             boolean throttled = limit > 0 && max > 0 && limit < max;
-            ((TextView) v[0]).setText(Ui.cpuRange(o.optString("cpus")));
-            ((TextView) v[1]).setText(Ui.freq(cur));
+            setTextIfChanged((TextView) v[0], Ui.cpuRange(o.optString("cpus")));
+            setTextIfChanged((TextView) v[1], Ui.freq(cur));
             ((Ui.Bar) v[2]).set(max > 0 ? cur / (float) max : 0, throttled ? u.warn : u.accent);
             TextView lim = (TextView) v[3];
-            lim.setText(throttled ? L.s(R.string.cpu_throttled, Ui.freq(limit)) : L.s(R.string.cpu_max, Ui.freq(max)));
-            lim.setTextColor(throttled ? u.warn : u.dim);
+            setTextIfChanged(lim, throttled ? L.s(R.string.cpu_throttled, Ui.freq(limit)) : L.s(R.string.cpu_max, Ui.freq(max)));
+            int limColor = throttled ? u.warn : u.dim;
+            if (lim.getCurrentTextColor() != limColor) lim.setTextColor(limColor);
         }
     }
 
@@ -1968,11 +2064,40 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
     private final class EntityAdapter extends BaseAdapter {
         final List<Entity> items = new ArrayList<>();
+        private final java.util.HashMap<String, Long> stableIds = new java.util.HashMap<>();
+        private long nextStableId = 1L;
+        private GradientDrawable disabledBadgeBg;
 
         void set(List<Entity> l) {
+            if (list != null && Analyzer.sameKeyOrder(items, l)) {
+                items.clear();
+                items.addAll(l);
+                updateVisibleRowsInPlace();
+                return;
+            }
             items.clear();
             items.addAll(l);
             notifyDataSetChanged();
+        }
+
+        private void updateVisibleRowsInPlace() {
+            int headers = list.getHeaderViewsCount();
+            int first = list.getFirstVisiblePosition();
+            int count = list.getChildCount();
+            for (int i = 0; i < count; i++) {
+                int adapterPos = first + i - headers;
+                if (adapterPos < 0 || adapterPos >= items.size()) continue;
+                View child = list.getChildAt(i);
+                Object tag = child == null ? null : child.getTag();
+                if (tag instanceof Holder) {
+                    bindHolder((Holder) tag, items.get(adapterPos));
+                }
+            }
+        }
+
+        @Override
+        public boolean hasStableIds() {
+            return true;
         }
 
         @Override
@@ -1987,7 +2112,14 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
         @Override
         public long getItemId(int i) {
-            return i;
+            String key = items.get(i).key;
+            if (key == null) return i;
+            Long id = stableIds.get(key);
+            if (id == null) {
+                id = nextStableId++;
+                stableIds.put(key, id);
+            }
+            return id;
         }
 
         @Override
@@ -2050,57 +2182,65 @@ public class MainActivity extends Activity implements Monitor.Listener {
             } else {
                 h = (Holder) convert.getTag();
             }
-            Entity e = items.get(pos);
-            String name = u.label(e);
-            h.title.setText(name);
+            bindHolder(h, items.get(pos));
+            return convert;
+        }
+
+        private void bindHolder(Holder h, Entity e) {
+            String name = u.labelCached(e);
+            setTextIfChanged(h.title, name);
 
             // 右侧主数值 + 占用条
+            String valText, capText;
             double frac;
             if (tab == 3) {
-                h.value.setText(e.wlFrac >= 0 ? Math.round(e.wlFrac * 100) + "%" : "--");
-                h.caption.setText(L.s(R.string.cap_wl));
+                valText = e.wlFrac >= 0 ? Math.round(e.wlFrac * 100) + "%" : "--";
+                capText = L.s(R.string.cap_wl);
                 frac = Math.max(0, e.wlFrac);
             } else if (e.type == Analyzer.KSU && e.measuredCpu > 0.05) {
                 double v = e.cpuAvg + e.measuredCpu;
-                h.value.setText(Analyzer.fmt(v) + "%");
-                h.caption.setText(L.s(R.string.cap_cpu_injected));
+                valText = Analyzer.fmt(v) + "%";
+                capText = L.s(R.string.cap_cpu_injected);
                 frac = v / 100;
             } else if (e.type == Analyzer.LSP && e.measuredCpu >= 0) {
-                h.value.setText(Analyzer.fmt(e.measuredCpu) + "%");
-                h.caption.setText(L.s(R.string.cap_measured));
+                valText = Analyzer.fmt(e.measuredCpu) + "%";
+                capText = L.s(R.string.cap_measured);
                 frac = e.measuredCpu / 100;
             } else if (e.type == Analyzer.LSP) {
                 if (hasAppHost(e)) {
-                    h.value.setText(Analyzer.fmt(e.scopeCpu) + "%");
-                    h.caption.setText(L.s(R.string.st_host_cpu));
+                    valText = Analyzer.fmt(e.scopeCpu) + "%";
+                    capText = L.s(R.string.st_host_cpu);
                     frac = e.scopeCpu / 100;
                 } else if (e.injectsSystem && e.systemCpu >= 0) {
-                    h.value.setText(Analyzer.fmt(e.systemCpu) + "%");
-                    h.caption.setText(L.s(R.string.cap_shared));
+                    valText = Analyzer.fmt(e.systemCpu) + "%";
+                    capText = L.s(R.string.cap_shared);
                     frac = 0;
                 } else {
-                    h.value.setText("--");
-                    h.caption.setText(L.s(R.string.cap_host_idle));
+                    valText = "--";
+                    capText = L.s(R.string.cap_host_idle);
                     frac = 0;
                 }
             } else if (tab == 0 && e.type == Analyzer.APP && e.level == Analyzer.BAD && e.cpuAvg < 3.0
                     && e.wlFrac >= Analyzer.WL_FRAC_BAD) {
-                h.value.setText(Math.round(e.wlFrac * 100) + "%");
-                h.caption.setText(L.s(R.string.cap_wl));
+                valText = Math.round(e.wlFrac * 100) + "%";
+                capText = L.s(R.string.cap_wl);
                 frac = Math.max(0, e.wlFrac);
             } else if (tab == 0 && e.type == Analyzer.APP && e.level == Analyzer.BAD && e.cpuAvg < 3.0
                     && e.alarmsPerMin >= Analyzer.ALARM_PER_MIN_BAD) {
-                h.value.setText(Analyzer.fmt(e.alarmsPerMin));
-                h.caption.setText(L.s(R.string.cap_alarms));
+                valText = Analyzer.fmt(e.alarmsPerMin);
+                capText = L.s(R.string.cap_alarms);
                 frac = Math.min(1.0, e.alarmsPerMin / 20.0);
             } else {
-                h.value.setText(Analyzer.fmt(e.cpuAvg) + "%");
-                h.caption.setText("CPU");
+                valText = Analyzer.fmt(e.cpuAvg) + "%";
+                capText = "CPU";
                 frac = e.cpuAvg / 100;
             }
+            setTextIfChanged(h.value, valText);
+            setTextIfChanged(h.caption, capText);
             int lc = u.levelColor(e.level);
             boolean sharedOnly = e.type == Analyzer.LSP && e.measuredCpu < 0 && !hasAppHost(e);
-            h.value.setTextColor(sharedOnly ? u.dim : e.level == Analyzer.OK ? u.fg : lc);
+            int valColor = sharedOnly ? u.dim : e.level == Analyzer.OK ? u.fg : lc;
+            if (h.value.getCurrentTextColor() != valColor) h.value.setTextColor(valColor);
             h.bar.set((float) Math.min(1, frac), lc);
 
             // 诊断优先：异常/可疑时直接把诊断理由展示在名称正下方（去掉冗余表情符号）
@@ -2108,15 +2248,16 @@ public class MainActivity extends Activity implements Monitor.Listener {
             diagLines.addAll(e.reasons);
             diagLines.addAll(e.warnings);
             if (!diagLines.isEmpty()) {
-                h.reasons.setText(TextUtils.join(" · ", diagLines));
-                h.reasons.setTextColor(e.level == Analyzer.BAD ? u.bad : u.warn);
-                h.reasons.setVisibility(View.VISIBLE);
+                setTextIfChanged(h.reasons, TextUtils.join(" · ", diagLines));
+                int rColor = e.level == Analyzer.BAD ? u.bad : u.warn;
+                if (h.reasons.getCurrentTextColor() != rColor) h.reasons.setTextColor(rColor);
+                setVis(h.reasons, View.VISIBLE);
             } else {
                 String sub = Ui.typeName(e) + " · " + (e.type == Analyzer.KSU ? e.sub : e.title);
                 if (!e.enabled) sub = L.s(R.string.tag_disabled) + " · " + sub;
-                h.reasons.setText(sub);
-                h.reasons.setTextColor(u.dim);
-                h.reasons.setVisibility(View.VISIBLE);
+                setTextIfChanged(h.reasons, sub);
+                if (h.reasons.getCurrentTextColor() != u.dim) h.reasons.setTextColor(u.dim);
+                setVis(h.reasons, View.VISIBLE);
             }
 
             // 次要指标 + 标签合并为干净单行（非普通应用在异常置顶时保留类型前缀）
@@ -2127,19 +2268,20 @@ public class MainActivity extends Activity implements Monitor.Listener {
             for (String tg : e.tags) if (!metaParts.contains(tg)) metaParts.add(tg);
             if (e.isProtected) metaParts.add(L.s(R.string.chip_protected));
             String meta = TextUtils.join(" · ", metaParts);
-            h.metrics.setText(meta);
-            h.metrics.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
+            setTextIfChanged(h.metrics, meta);
+            setVis(h.metrics, meta.isEmpty() ? View.GONE : View.VISIBLE);
 
-            // 仅禁用态显示小标签（异常/可疑已由主数值颜色 + 置顶诊断行清晰标明，减少标签堆叠）
+            // 仅禁用态显示小标签（复用 Drawable，避免每次滚动分配）
             if (!e.enabled) {
-                h.badge.setText(L.s(R.string.tag_disabled));
-                h.badge.setTextColor(u.dim);
-                h.badge.setBackground(Ui.round(Ui.tint(u.dim), u.dp(8)));
-                h.badge.setVisibility(View.VISIBLE);
+                setTextIfChanged(h.badge, L.s(R.string.tag_disabled));
+                if (h.badge.getCurrentTextColor() != u.dim) h.badge.setTextColor(u.dim);
+                if (disabledBadgeBg == null) disabledBadgeBg = Ui.round(Ui.tint(u.dim), u.dp(8));
+                if (h.badge.getBackground() != disabledBadgeBg) h.badge.setBackground(disabledBadgeBg);
+                setVis(h.badge, View.VISIBLE);
             } else {
-                h.badge.setVisibility(View.GONE);
+                setVis(h.badge, View.GONE);
             }
-            u.bindAvatar(h.avatar, e, name);
+            u.bindAvatarAsync(h.avatar, e, name, h.title);
 
             boolean badCard = e.level == Analyzer.BAD;
             if (h.badBg == null || h.badBg != badCard) {
@@ -2148,8 +2290,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 bgd.setStroke(u.dp(1), badCard ? Ui.alpha(u.bad, 0x44) : u.stroke);
                 h.card.setBackground(u.ripple(bgd));
             }
-            h.card.setAlpha(e.enabled ? 1f : 0.55f);
-            return convert;
+            float wantAlpha = e.enabled ? 1f : 0.55f;
+            if (h.card.getAlpha() != wantAlpha) h.card.setAlpha(wantAlpha);
         }
     }
 
@@ -2168,6 +2310,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         private final android.graphics.Path path = new android.graphics.Path();
         private final android.graphics.Path area = new android.graphics.Path();
         private float[] vals = new float[0];
+        private int lastColor;
 
         TempSparkline(android.content.Context ctx) {
             super(ctx);
@@ -2180,9 +2323,18 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
         void setData(List<Analyzer.HistoryPoint> hist, int color) {
             int n = Math.min(24, hist.size());
-            if (vals.length != n) vals = new float[n];
             int start = hist.size() - n;
-            for (int i = 0; i < n; i++) vals[i] = (float) hist.get(start + i).temp;
+            boolean changed = (vals.length != n || color != lastColor);
+            if (vals.length != n) vals = new float[n];
+            for (int i = 0; i < n; i++) {
+                float v = (float) hist.get(start + i).temp;
+                if (vals[i] != v) {
+                    vals[i] = v;
+                    changed = true;
+                }
+            }
+            if (!changed) return;
+            lastColor = color;
             line.setColor(color);
             fill.setColor(Ui.alpha(color, 0x22));
             invalidate();

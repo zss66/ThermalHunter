@@ -17,16 +17,16 @@ import java.util.Set;
 
 /**
  * 自动归因：在 root 进程里常驻一个最低优先级线程，周期性地对「注入了模块且正在占用 CPU」的宿主进程
- * 低频采样，持续给出每个 LSPosed 模块实际消耗的 CPU。
+ * 低频采样，持续给出每个 LSPosed / Zygisk 模块实际消耗的 CPU。
  *
  * 开销控制：
- * - 只有 App 主界面可见时才运行（只开悬浮窗不运行），20 秒没人取数据就暂停；
- * - 每 30 秒一个周期，其中采样 15 秒、40Hz；宿主都很空闲时整个周期跳过；
+ * - 只有用户停留在「LSP模块 / KSU模块」标签时才续期运行，20 秒无需求即暂停；
+ * - 每次采样 6~8 秒、40Hz，采样完成后强制冷却 25 秒再开始下一轮；宿主空闲时跳过；
  * - 最多同时采样 4 个进程。
  */
 final class AutoProfiler implements Runnable {
 
-    private static final int PERIOD_MS = 25_000, IDLE_RECHECK_MS = 10_000, WARMUP_SEC = 8, WINDOW_SEC = 12, FREQ = 99;
+    static final int COOLDOWN_MS = 25_000, IDLE_RECHECK_MS = 10_000, WARMUP_SEC = 6, WINDOW_SEC = 8, FREQ = 40;
     private static final double MIN_HOST_CPU = 2.0;   // 宿主进程（单核%）低于此值不采样
     private static final double EMA = 0.6;             // 新窗口的权重
     private static final long DEMAND_TIMEOUT_MS = 20_000;
@@ -37,7 +37,17 @@ final class AutoProfiler implements Runnable {
     private volatile boolean warmedUp;
     private volatile long lastDemand;
     private volatile JSONObject latest;
+    private boolean lastCycleSampled;
     private final Map<String, Double> emaCpu = new HashMap<>();
+
+    static boolean shouldRunCycle(boolean enabled, boolean broken, long nowMs, long lastDemandMs) {
+        return enabled && !broken && lastDemandMs > 0 && nowMs - lastDemandMs <= DEMAND_TIMEOUT_MS;
+    }
+
+    static long nextSleepMs(int nextIntervalMs, long spentMs, boolean sampled) {
+        if (sampled) return Math.max(COOLDOWN_MS, nextIntervalMs);
+        return Math.max(2000L, nextIntervalMs - spentMs);
+    }
 
     AutoProfiler(Scanner scanner) {
         this.scanner = scanner;
@@ -66,32 +76,34 @@ final class AutoProfiler implements Runnable {
             Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST);
         } catch (Throwable ignored) {
         }
+        Profiler.cleanupTempFiles(new java.io.File(Profiler.DIR));
         while (true) {
             long start = SystemClock.elapsedRealtime();
+            lastCycleSampled = false;
             int next;
             try {
                 next = cycle();
             } catch (Throwable e) {
                 latest = error(T.k("r_prof_error", e));
-                next = PERIOD_MS;
+                next = COOLDOWN_MS;
             }
             long spent = SystemClock.elapsedRealtime() - start;
-            sleep(Math.max(2000, next - spent));
+            sleep(nextSleepMs(next, spent, lastCycleSampled));
         }
     }
 
     /**
-     * @return 距下一周期的间隔（毫秒）：采样后按完整周期；宿主空闲时较快复查；
-     * 未在工作（无人取数据 / 已关闭 / 扫描数据未就绪）时 2 秒后再看，以便尽快开始。
+     * @return 距下一周期的间隔（毫秒）：采样后强制冷却 COOLDOWN_MS；宿主空闲时较快复查；
+     * 未在工作（无人取数据 / 已关闭 / 扫描数据未就绪）时 2 秒后再看，以便切到模块页后尽快开始。
      */
     private int cycle() throws Exception {
-        if (!enabled || broken || SystemClock.elapsedRealtime() - lastDemand > DEMAND_TIMEOUT_MS) return 2000;
+        if (!shouldRunCycle(enabled, broken, SystemClock.elapsedRealtime(), lastDemand)) return 2000;
         // 至少两轮扫描后进程 CPU 才有意义（第一轮没有差值，全为 0）
         if (scanner.scans < 2) return 2000;
         if (!Profiler.available()) {
             broken = true;
             latest = error(T.k("r_no_simpleperf"));
-            return PERIOD_MS;
+            return COOLDOWN_MS;
         }
         Map<Integer, String> targets = pickTargets();
         if (targets.isEmpty()) {
@@ -101,6 +113,7 @@ final class AutoProfiler implements Runnable {
             return IDLE_RECHECK_MS;
         }
         Profiler.Window w;
+        lastCycleSampled = true;
         try {
             w = Profiler.sample(targets, warmedUp ? WINDOW_SEC : WARMUP_SEC, FREQ);
             warmedUp = true;
@@ -108,7 +121,7 @@ final class AutoProfiler implements Runnable {
             String msg = String.valueOf(e.getMessage());
             if (msg.contains("r_no_simpleperf")) broken = true;
             latest = error(msg);
-            return PERIOD_MS;
+            return COOLDOWN_MS;
         }
         double wallNs = Math.max(1, w.wallNs);
         Set<String> seen = new HashSet<>();
@@ -122,7 +135,7 @@ final class AutoProfiler implements Runnable {
             if (!seen.contains(e.getKey())) e.setValue(e.getValue() * (1 - EMA));
         }
         latest = result(w, new ArrayList<>(targets.values()), null);
-        return PERIOD_MS;
+        return COOLDOWN_MS;
     }
 
     /**
@@ -168,7 +181,7 @@ final class AutoProfiler implements Runnable {
         JSONObject o = new JSONObject();
         o.put("ok", true);
         o.put("time", SystemClock.elapsedRealtime());
-        o.put("period", PERIOD_MS / 1000);
+        o.put("period", WINDOW_SEC + COOLDOWN_MS / 1000);
         if (idle != null) o.put("idle", idle);
         o.put("targets", new JSONArray(targets));
         JSONObject mods = new JSONObject();

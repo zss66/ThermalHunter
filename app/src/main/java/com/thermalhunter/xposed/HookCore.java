@@ -111,7 +111,7 @@ final class HookCore {
     private static final File SHOT_FILE = new File(STATS_DIR, "screenshot.json");
     private static final File ROOT_HIDE_FILE = new File(STATS_DIR, "roothide.json");
 
-    private static final class RootHideState {
+    static final class RootHideState {
         static final RootHideState EMPTY = new RootHideState(
                 false, false, Collections.emptySet(), Collections.emptySet(), Collections.emptySet());
 
@@ -628,6 +628,30 @@ final class HookCore {
 
     // ---------------------------------------------------------------- 应用列表隐身 (API 30+)
 
+    static void applyComputerEngineFilter(XposedBackend.Call param, RootHideState st) {
+        if (param.args.length < 2 || param.args[0] == null
+                || !(param.args[1] instanceof Integer)) {
+            return;
+        }
+        int callingUid = (Integer) param.args[1];
+        if (callingUid < 10000) return;
+        if (st == null || !st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+            return;
+        }
+        if (!st.targetAppIds.contains(callingUid % 100000)) {
+            return;
+        }
+        Object targetSetting = param.args[0];
+        String targetPkg = extractPkgName(targetSetting);
+        if (targetPkg == null || targetPkg.isEmpty()) return;
+        int targetAppId = extractAppId(targetSetting);
+        if (RootHidePolicy.shouldFilterPackage(
+                st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs,
+                targetPkg, targetAppId)) {
+            param.setResult(Boolean.TRUE);
+        }
+    }
+
     private static void hookAppListHide(ClassLoader cl) {
         if (Build.VERSION.SDK_INT < 30) return;
         try {
@@ -635,12 +659,9 @@ final class HookCore {
                 @Override
                 public void before(XposedBackend.Call param) {
                     try {
-                        RootHideState st = rootHideState();
-                        if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
-                            return;
-                        }
                         Integer callingUid = null;
                         Object targetSetting = null;
+                        int uidIdx = -1;
                         // Android 13-16: (Computer, int callingUid, Object callingSetting, PackageStateInternal target, int userId)
                         if (param.args.length >= 4 && param.args[1] instanceof Integer) {
                             callingUid = (Integer) param.args[1];
@@ -650,7 +671,6 @@ final class HookCore {
                             callingUid = (Integer) param.args[0];
                             targetSetting = param.args[2];
                         } else {
-                            int uidIdx = -1;
                             for (int i = 0; i < param.args.length; i++) {
                                 if (param.args[i] instanceof Integer) {
                                     callingUid = (Integer) param.args[i];
@@ -658,21 +678,29 @@ final class HookCore {
                                     break;
                                 }
                             }
-                            if (uidIdx >= 0) {
-                                for (int i = param.args.length - 1; i > uidIdx; i--) {
-                                    Object cand = param.args[i];
-                                    if (cand == null || cand instanceof Integer
-                                            || cand instanceof Boolean || cand instanceof String) {
-                                        continue;
-                                    }
-                                    if (extractPkgName(cand) != null) {
-                                        targetSetting = cand;
-                                        break;
-                                    }
+                        }
+                        if (callingUid == null || callingUid < 10000) return;
+                        RootHideState st = rootHideState();
+                        if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+                            return;
+                        }
+                        if (!st.targetAppIds.contains(callingUid % 100000)) {
+                            return;
+                        }
+                        if (targetSetting == null && uidIdx >= 0) {
+                            for (int i = param.args.length - 1; i > uidIdx; i--) {
+                                Object cand = param.args[i];
+                                if (cand == null || cand instanceof Integer
+                                        || cand instanceof Boolean || cand instanceof String) {
+                                    continue;
+                                }
+                                if (extractPkgName(cand) != null) {
+                                    targetSetting = cand;
+                                    break;
                                 }
                             }
                         }
-                        if (callingUid == null || targetSetting == null) return;
+                        if (targetSetting == null) return;
                         String targetPkg = extractPkgName(targetSetting);
                         if (targetPkg == null || targetPkg.isEmpty()) return;
                         int targetAppId = extractAppId(targetSetting);
@@ -700,24 +728,11 @@ final class HookCore {
                         @Override
                         public void before(XposedBackend.Call param) {
                             try {
-                                RootHideState st = rootHideState();
-                                if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
+                                if (param.args.length < 2 || !(param.args[1] instanceof Integer)
+                                        || ((Integer) param.args[1]) < 10000) {
                                     return;
                                 }
-                                if (param.args.length < 2 || param.args[0] == null
-                                        || !(param.args[1] instanceof Integer)) {
-                                    return;
-                                }
-                                Object targetSetting = param.args[0];
-                                int callingUid = (Integer) param.args[1];
-                                String targetPkg = extractPkgName(targetSetting);
-                                if (targetPkg == null || targetPkg.isEmpty()) return;
-                                int targetAppId = extractAppId(targetSetting);
-                                if (RootHidePolicy.shouldFilterPackage(
-                                        st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs,
-                                        targetPkg, targetAppId)) {
-                                    param.setResult(Boolean.TRUE);
-                                }
+                                applyComputerEngineFilter(param, rootHideState());
                             } catch (Throwable ignored) {
                             }
                         }
@@ -736,17 +751,18 @@ final class HookCore {
                                 @Override
                                 public void before(XposedBackend.Call param) {
                                     try {
-                                        RootHideState st = rootHideState();
-                                        if (!st.appListHide || st.targetAppIds.isEmpty()
-                                                || st.hiddenAppIds.isEmpty()) {
-                                            return;
-                                        }
                                         if (param.args.length < 2
                                                 || !(param.args[0] instanceof Integer)
                                                 || !(param.args[1] instanceof Integer)) {
                                             return;
                                         }
                                         int callingUid = (Integer) param.args[0];
+                                        if (callingUid < 10000) return;
+                                        RootHideState st = rootHideState();
+                                        if (!st.appListHide || st.targetAppIds.isEmpty()
+                                                || st.hiddenAppIds.isEmpty()) {
+                                            return;
+                                        }
                                         int targetAppId = (Integer) param.args[1];
                                         if (RootHidePolicy.shouldFilterAppId(
                                                 st.appListHide, callingUid, st.targetAppIds,
@@ -796,10 +812,13 @@ final class HookCore {
                         @Override
                         public void after(XposedBackend.Call param) {
                             try {
+                                int callingUid = Binder.getCallingUid();
+                                if (callingUid < 10000) return;
                                 RootHideState st = rootHideState();
                                 if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
                                     return;
                                 }
+                                if (!st.targetAppIds.contains(callingUid % 100000)) return;
                                 Object res = param.getResult();
                                 if (!(res instanceof String[]) || param.args.length < 1
                                         || !(param.args[0] instanceof Integer)) {
@@ -807,7 +826,7 @@ final class HookCore {
                                 }
                                 String[] orig = (String[]) res;
                                 String[] filtered = RootHidePolicy.filterPackagesForUid(
-                                        st.appListHide, Binder.getCallingUid(), (Integer) param.args[0],
+                                        st.appListHide, callingUid, (Integer) param.args[0],
                                         st.targetAppIds, st.hiddenPkgs, orig);
                                 if (filtered != orig) param.setResult(filtered);
                             } catch (Throwable ignored) {
@@ -819,10 +838,13 @@ final class HookCore {
                         @Override
                         public void after(XposedBackend.Call param) {
                             try {
+                                int callingUid = Binder.getCallingUid();
+                                if (callingUid < 10000) return;
                                 RootHideState st = rootHideState();
                                 if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
                                     return;
                                 }
+                                if (!st.targetAppIds.contains(callingUid % 100000)) return;
                                 Object res = param.getResult();
                                 if (!(res instanceof String) || param.args.length < 1
                                         || !(param.args[0] instanceof Integer)) {
@@ -830,7 +852,7 @@ final class HookCore {
                                 }
                                 String orig = (String) res;
                                 String filtered = RootHidePolicy.filterNameForUid(
-                                        st.appListHide, Binder.getCallingUid(), (Integer) param.args[0],
+                                        st.appListHide, callingUid, (Integer) param.args[0],
                                         st.targetAppIds, st.hiddenPkgs, orig);
                                 if (filtered != orig) param.setResult(filtered);
                             } catch (Throwable ignored) {
@@ -842,16 +864,18 @@ final class HookCore {
                         @Override
                         public void after(XposedBackend.Call param) {
                             try {
+                                int callingUid = Binder.getCallingUid();
+                                if (callingUid < 10000) return;
                                 RootHideState st = rootHideState();
                                 if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()) {
                                     return;
                                 }
+                                if (!st.targetAppIds.contains(callingUid % 100000)) return;
                                 Object res = param.getResult();
                                 if (!(res instanceof String[]) || param.args.length < 1
                                         || !(param.args[0] instanceof int[])) {
                                     return;
                                 }
-                                int callingUid = Binder.getCallingUid();
                                 int[] uids = (int[]) param.args[0];
                                 String[] orig = (String[]) res;
                                 String[] copy = null;
@@ -955,11 +979,10 @@ final class HookCore {
                                 @Override
                                 public void before(XposedBackend.Call param) {
                                     try {
-                                        if (!isSettingsProvider(param.thisObject)) return;
-                                        RootHideState st = rootHideState();
-                                        if (!st.debugHide || st.targetAppIds.isEmpty()) return;
                                         int callingUid = Binder.getCallingUid();
-                                        if (callingUid < 10000
+                                        if (callingUid < 10000 || !isSettingsProvider(param.thisObject)) return;
+                                        RootHideState st = rootHideState();
+                                        if (!st.debugHide || st.targetAppIds.isEmpty()
                                                 || !st.targetAppIds.contains(callingUid % 100000)) {
                                             return;
                                         }
@@ -991,11 +1014,10 @@ final class HookCore {
                                 @Override
                                 public void before(XposedBackend.Call param) {
                                     try {
-                                        if (!isSettingsProvider(param.thisObject)) return;
-                                        RootHideState st = rootHideState();
-                                        if (!st.debugHide || st.targetAppIds.isEmpty()) return;
                                         int callingUid = Binder.getCallingUid();
-                                        if (callingUid < 10000
+                                        if (callingUid < 10000 || !isSettingsProvider(param.thisObject)) return;
+                                        RootHideState st = rootHideState();
+                                        if (!st.debugHide || st.targetAppIds.isEmpty()
                                                 || !st.targetAppIds.contains(callingUid % 100000)) {
                                             return;
                                         }
@@ -1142,8 +1164,18 @@ final class HookCore {
         return mc;
     }
 
+    private static volatile Class<?> sSettingsProviderClass;
+
     private static boolean isSettingsProvider(Object provider) {
-        return provider != null && provider.getClass().getName().contains("SettingsProvider");
+        if (provider == null) return false;
+        Class<?> cls = provider.getClass();
+        Class<?> cached = sSettingsProviderClass;
+        if (cached != null) return cls == cached;
+        if (cls.getName().contains("SettingsProvider")) {
+            sSettingsProviderClass = cls;
+            return true;
+        }
+        return false;
     }
 
     private static boolean isSettingsProviderTransport(Object transport) {
@@ -1174,6 +1206,8 @@ final class HookCore {
             public void after(XposedBackend.Call param) {
                 try {
                     if (!Boolean.TRUE.equals(param.getResult())) return;
+                    Set<Integer> ids = shotAppIds();
+                    if (ids.isEmpty()) return;
                     Object win = param.thisObject;
                     Integer uid = null;
                     try {
@@ -1187,7 +1221,7 @@ final class HookCore {
                         }
                     }
                     if (uid == null || uid < 10000) return;
-                    if (shotAppIds().contains(uid % 100000)) param.setResult(false);
+                    if (ids.contains(uid % 100000)) param.setResult(false);
                 } catch (Throwable ignored) {
                 }
             }
@@ -1335,7 +1369,9 @@ final class HookCore {
         private static final Map<IBinder, Held> HELD = new HashMap<>();
         private static final Map<String, PkgStat> PKGS = new HashMap<>();
         private static long startElapsed;
+        private static long lastFlushElapsed;
         private static boolean started;
+        private static boolean dirty = true;
 
         static void start() {
             // 同一进程可能被回调多次，只启动一次
@@ -1347,7 +1383,7 @@ final class HookCore {
             Thread t = new Thread(() -> {
                 while (true) {
                     try {
-                        Thread.sleep(15_000);
+                        Thread.sleep(20_000);
                         flush();
                     } catch (Throwable ignored) {
                     }
@@ -1373,6 +1409,7 @@ final class HookCore {
                 PkgStat s = get(pkg);
                 s.wlCount++;
                 s.lastTag = tag;
+                dirty = true;
             }
         }
 
@@ -1381,12 +1418,14 @@ final class HookCore {
                 Held h = HELD.remove(lock);
                 if (h == null) return;
                 get(h.pkg).wlHeldMs += SystemClock.elapsedRealtime() - h.since;
+                dirty = true;
             }
         }
 
         static void onAlarm(String pkg) {
             synchronized (LOCK) {
                 get(pkg).alarmWakeups++;
+                dirty = true;
             }
         }
 
@@ -1395,6 +1434,11 @@ final class HookCore {
             long now = SystemClock.elapsedRealtime();
             JSONObject pkgs = new JSONObject();
             synchronized (LOCK) {
+                if (!dirty && HELD.isEmpty() && lastFlushElapsed > 0 && now - lastFlushElapsed < 45_000L) {
+                    return;
+                }
+                dirty = false;
+                lastFlushElapsed = now;
                 // 清理死掉的 binder（防止漏掉释放导致时长无限增长）
                 Iterator<Map.Entry<IBinder, Held>> it = HELD.entrySet().iterator();
                 while (it.hasNext()) {

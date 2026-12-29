@@ -15,6 +15,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -27,9 +29,14 @@ import android.widget.TextView;
 import com.thermalhunter.core.Analyzer;
 import com.thermalhunter.core.Analyzer.Entity;
 
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** 配色与通用组件：主界面、底部面板、悬浮窗共用，保证风格统一。 */
 final class Ui {
@@ -182,28 +189,95 @@ final class Ui {
     // ------------------------------------------------------------------ 实体展示
 
     private static final Map<String, Object[]> APP_INFO = new HashMap<>(); // pkg -> {label, icon}
+    private static final Map<String, List<Runnable>> PENDING_INFO = new HashMap<>();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService INFO_LOADER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            r.run();
+        }, "th-icon-loader");
+        t.setDaemon(true);
+        return t;
+    });
 
     Object[] appInfo(String pkg) {
         synchronized (APP_INFO) {
             Object[] cached = APP_INFO.get(pkg);
             if (cached != null) return cached;
-            Object[] v = new Object[]{null, null};
-            try {
-                PackageManager pm = ctx.getPackageManager();
-                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-                v[0] = pm.getApplicationLabel(ai).toString();
-                v[1] = pm.getApplicationIcon(ai);
-            } catch (Throwable ignored) {
-            }
-            APP_INFO.put(pkg, v);
-            return v;
         }
+        Object[] v = loadAppInfoFromPm(pkg);
+        synchronized (APP_INFO) {
+            APP_INFO.put(pkg, v);
+        }
+        return v;
+    }
+
+    /** 仅查内存缓存，不触发主线程 PackageManager IPC / 图标解码。 */
+    Object[] appInfoCached(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return null;
+        synchronized (APP_INFO) {
+            return APP_INFO.get(pkg);
+        }
+    }
+
+    private Object[] loadAppInfoFromPm(String pkg) {
+        Object[] v = new Object[]{null, null};
+        try {
+            PackageManager pm = ctx.getApplicationContext().getPackageManager();
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            v[0] = pm.getApplicationLabel(ai).toString();
+            v[1] = pm.getApplicationIcon(ai);
+        } catch (Throwable ignored) {
+        }
+        return v;
+    }
+
+    /** 异步加载包名对应的应用名与图标；加载完毕在主线程回调（合并同包名并发请求）。 */
+    void loadAppInfoAsync(String pkg, Runnable onReady) {
+        if (pkg == null || pkg.isEmpty()) return;
+        boolean needSubmit;
+        synchronized (APP_INFO) {
+            if (APP_INFO.containsKey(pkg)) {
+                if (onReady != null) onReady.run();
+                return;
+            }
+            List<Runnable> waiters = PENDING_INFO.get(pkg);
+            needSubmit = (waiters == null);
+            if (waiters == null) {
+                waiters = new ArrayList<>(2);
+                PENDING_INFO.put(pkg, waiters);
+            }
+            if (onReady != null) waiters.add(onReady);
+        }
+        if (!needSubmit) return;
+        INFO_LOADER.execute(() -> {
+            Object[] v = loadAppInfoFromPm(pkg);
+            List<Runnable> callbacks;
+            synchronized (APP_INFO) {
+                APP_INFO.put(pkg, v);
+                callbacks = PENDING_INFO.remove(pkg);
+            }
+            if (callbacks != null && !callbacks.isEmpty()) {
+                MAIN.post(() -> {
+                    for (Runnable cb : callbacks) cb.run();
+                });
+            }
+        });
     }
 
     String label(Entity e) {
         if (e.type == Analyzer.APP || e.type == Analyzer.LSP) {
             Object[] info = appInfo(e.pkg);
             if (info[0] != null) return (String) info[0];
+        }
+        return e.title;
+    }
+
+    /** 仅从内存缓存取名称（主线程热路径用，未命中先返回包名，避免同步 IPC 卡帧）。 */
+    String labelCached(Entity e) {
+        if (e.type == Analyzer.APP || e.type == Analyzer.LSP) {
+            Object[] info = appInfoCached(e.pkg);
+            if (info != null && info[0] != null) return (String) info[0];
         }
         return e.title;
     }
@@ -229,20 +303,75 @@ final class Ui {
         bindAvatar(box, appIcon(e), name, typeColor(e));
     }
 
-    /** 有图标用图标，否则为 color 色块 + 名称首字。 */
+    /**
+     * 列表专用异步绑定：缓存命中时零 IPC 直接复用，未命中先显示首字占位并转后台加载，
+     * 完成后若视图仍对应同一包名再回填图标与中文名，彻底消除主线程图标解码卡顿。
+     */
+    void bindAvatarAsync(FrameLayout box, Entity e, String fallbackName, TextView titleView) {
+        View[] v = (View[]) box.getTag();
+        ImageView icon = (ImageView) v[0];
+        int color = typeColor(e);
+        if (e.type != Analyzer.APP && e.type != Analyzer.LSP) {
+            icon.setTag(null);
+            if (titleView != null) titleView.setTag(null);
+            bindAvatar(box, null, fallbackName, color);
+            return;
+        }
+        final String pkg = e.pkg;
+        icon.setTag(pkg);
+        if (titleView != null) titleView.setTag(pkg);
+        Object[] cached = appInfoCached(pkg);
+        if (cached != null) {
+            String resolved = cached[0] != null ? (String) cached[0] : fallbackName;
+            if (titleView != null && !TextUtils.equals(titleView.getText(), resolved)) {
+                titleView.setText(resolved);
+            }
+            bindAvatar(box, (Drawable) cached[1], resolved, color);
+            return;
+        }
+        bindAvatar(box, null, fallbackName, color);
+        WeakReference<FrameLayout> boxRef = new WeakReference<>(box);
+        WeakReference<TextView> titleRef = titleView != null ? new WeakReference<>(titleView) : null;
+        loadAppInfoAsync(pkg, () -> {
+            FrameLayout b = boxRef.get();
+            if (b == null) return;
+            View[] views = (View[]) b.getTag();
+            if (!pkg.equals(views[0].getTag())) return;
+            Object[] info = appInfoCached(pkg);
+            if (info == null) return;
+            String resolved = info[0] != null ? (String) info[0] : fallbackName;
+            TextView tv = titleRef != null ? titleRef.get() : null;
+            if (tv != null && pkg.equals(tv.getTag()) && !TextUtils.equals(tv.getText(), resolved)) {
+                tv.setText(resolved);
+            }
+            bindAvatar(b, (Drawable) info[1], resolved, color);
+        });
+    }
+
+    /** 有图标用图标，否则为 color 色块 + 名称首字（复用已有 Drawable，未变化时不触发重排）。 */
     void bindAvatar(FrameLayout box, Drawable d, String name, int color) {
         View[] v = (View[]) box.getTag();
         ImageView icon = (ImageView) v[0];
         TextView letter = (TextView) v[1];
         if (d != null) {
-            icon.setImageDrawable(d);
-            icon.setBackground(null);
-            letter.setVisibility(View.GONE);
+            if (icon.getDrawable() != d) icon.setImageDrawable(d);
+            if (icon.getBackground() != null) icon.setBackground(null);
+            if (letter.getVisibility() != View.GONE) letter.setVisibility(View.GONE);
+            letter.setTag(null);
         } else {
-            icon.setImageDrawable(null);
-            icon.setBackground(round(color, dp(12)));
-            letter.setText(initial(name));
-            letter.setVisibility(View.VISIBLE);
+            if (icon.getDrawable() != null) icon.setImageDrawable(null);
+            Drawable bg = icon.getBackground();
+            Integer prevColor = (letter.getTag() instanceof Integer) ? (Integer) letter.getTag() : null;
+            if (!(bg instanceof GradientDrawable)) {
+                icon.setBackground(round(color, dp(12)));
+                letter.setTag(color);
+            } else if (prevColor == null || prevColor != color) {
+                ((GradientDrawable) bg).setColor(color);
+                letter.setTag(color);
+            }
+            String init = initial(name);
+            if (!TextUtils.equals(letter.getText(), init)) letter.setText(init);
+            if (letter.getVisibility() != View.VISIBLE) letter.setVisibility(View.VISIBLE);
         }
     }
 
@@ -343,7 +472,8 @@ final class Ui {
         private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
-        private float frac;
+        private float frac = -1f;
+        private int fillColor;
 
         Bar(Context ctx, int trackColor) {
             super(ctx);
@@ -351,7 +481,10 @@ final class Ui {
         }
 
         void set(float f, int color) {
-            frac = Math.max(0f, Math.min(1f, f));
+            float clamped = Math.max(0f, Math.min(1f, f));
+            if (Math.abs(clamped - frac) < 0.002f && color == fillColor) return;
+            frac = clamped;
+            fillColor = color;
             fill.setColor(color);
             invalidate();
         }

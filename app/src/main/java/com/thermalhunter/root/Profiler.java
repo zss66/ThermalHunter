@@ -41,9 +41,12 @@ final class Profiler {
     static final String SIMPLEPERF = "/system/bin/simpleperf";
     /** LSPosed 框架自身代码的来源键（归入「框架转发」）。 */
     static final String FRAMEWORK = "framework";
-    private static final String DIR = "/data/system/thermalhunter";
+    static final String DIR = "/data/system/thermalhunter";
     private static final String DATA = DIR + "/perf.data";
     private static final String TEXT = DIR + "/perf.txt";
+    private static final long CLASS_MAP_TTL_MS = 60_000L;
+    private static Map<String, Set<String>> classMapCache;
+    private static long classMapCacheMs;
     private static final String[] SYSTEM_PREFIXES = {"/system/", "/apex/", "/vendor/", "/product/", "/system_ext/", "/odm/"};
     private static final String[] BRIDGE_MARKS = {"de.robv.android.xposed.", "io.github.libxposed.", "org.lsposed.",
             "LSPHooker", "lsplant", "LSPlant"};
@@ -83,8 +86,7 @@ final class Profiler {
         StringBuilder pids = new StringBuilder();
         for (int pid : targets.keySet()) pids.append(pids.length() > 0 ? "," : "").append(pid);
         ensureDir();
-        new File(DATA).delete();
-        new File(TEXT).delete();
+        cleanupTempFiles(new File(DIR));
         long w0 = System.nanoTime();
         Object[] r = Sys.exec(SIMPLEPERF, "record", "-p", pids.toString(), "-e", "cpu-clock",
                 "-f", String.valueOf(freq), "--call-graph", "dwarf,16384",
@@ -120,13 +122,30 @@ final class Profiler {
             parse(new File(TEXT), w, classToModules, tidToProc);
             return w;
         } finally {
-            new File(DATA).delete();
-            new File(TEXT).delete();
+            cleanupTempFiles(new File(DIR));
         }
     }
 
-    /** 所有注入来源的「类名 → 来源键」表。 */
-    private static Map<String, Set<String>> classMap() {
+    /** 清理 simpleperf 产生的采样文件及临时文件（保留 roothide/vpnhide/screenshot/stats 等配置）。 */
+    static void cleanupTempFiles(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            String n = f.getName();
+            if ("perf.data".equals(n) || "perf.data_jit_app_cache".equals(n)
+                    || "perf.txt".equals(n) || n.startsWith("TemporaryFile-")) {
+                f.delete();
+            }
+        }
+    }
+
+    /** 所有注入来源的「类名 → 来源键」表（60 秒缓存，避免每轮重复遍历 /data/adb/modules）。 */
+    private static synchronized Map<String, Set<String>> classMap() {
+        long now = System.currentTimeMillis();
+        if (classMapCache != null && now - classMapCacheMs < CLASS_MAP_TTL_MS) {
+            return classMapCache;
+        }
         Map<String, Set<String>> map = new HashMap<>();
         for (LspModules.Module m : LspModules.get().modules) {
             addClasses(map, moduleClasses(resolveApk(m.pkg, m.apkPath)), m.pkg);
@@ -136,6 +155,8 @@ final class Profiler {
             String key = id.toLowerCase().contains("lsposed") ? FRAMEWORK : "ksu:" + id;
             for (String f : payloads(KsuModules.MODULES_DIR + "/" + id)) addClasses(map, moduleClasses(f), key);
         }
+        classMapCache = map;
+        classMapCacheMs = now;
         return map;
     }
 

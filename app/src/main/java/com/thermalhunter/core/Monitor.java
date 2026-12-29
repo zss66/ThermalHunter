@@ -226,6 +226,11 @@ public final class Monitor {
         if (!listeners.isEmpty()) bg.postDelayed(tickR, interval());
     }
 
+    /** 仅在监控页的 KSU/LSP 模块标签页才请求 simpleperf 自动归因，避免其余页面空跑耗电。 */
+    public static boolean wantsProfilingFor(boolean onMonitorPage, int monitorTab) {
+        return onMonitorPage && (monitorTab == 1 || monitorTab == 2);
+    }
+
     private boolean profilingWanted() {
         for (Listener l : listeners) if (l.wantsProfiling()) return true;
         return false;

@@ -17,6 +17,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 public final class ThermalHunterModule extends XposedModule implements XposedBackend {
 
     private static final String TAG = "ThermalHunter";
+    private static final Object[] EMPTY_ARGS = new Object[0];
 
     @Override
     public void onSystemServerStarting(XposedModuleInterface.SystemServerStartingParam param) {
@@ -40,8 +41,10 @@ public final class ThermalHunterModule extends XposedModule implements XposedBac
 
     @Override
     public void hook(Method method, Callback callback) {
+        final boolean noArgs = method.getParameterCount() == 0;
         super.hook(method).intercept(chain -> {
-            Call call = new Call(chain.getThisObject(), chain.getArgs().toArray());
+            Object[] args = noArgs ? EMPTY_ARGS : chain.getArgs().toArray();
+            Call call = new Call(chain.getThisObject(), args);
             try {
                 callback.before(call);
             } catch (Throwable ignored) {

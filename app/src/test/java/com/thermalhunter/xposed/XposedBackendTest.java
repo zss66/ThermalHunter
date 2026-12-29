@@ -12,7 +12,13 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 public class XposedBackendTest {
 
@@ -58,6 +64,74 @@ public class XposedBackendTest {
         assertNull(sample.lastProxy);
 
         assertEquals("a:null:c", XposedBackend.callMethod(sample, "describe", "a", null, "c"));
+    }
+
+    @Test
+    public void reflectionLookupCachesFieldsAndMethodsAcrossCalls() {
+        Field f1 = XposedBackend.findField(SubSample.class, "secretInt");
+        Field f2 = XposedBackend.findField(SubSample.class, "secretInt");
+        assertSame("Field lookup must be cached to avoid repeated reflection in system_server", f1, f2);
+
+        Method m1 = XposedBackend.resolveMethod(SubSample.class, "add", new Object[]{1, 2});
+        Method m2 = XposedBackend.resolveMethod(SubSample.class, "add", new Object[]{3, 4});
+        assertSame("Method lookup must be cached to avoid repeated getDeclaredMethods() scans", m1, m2);
+
+        Method z1 = XposedBackend.resolveMethod(SubSample.class, "abstractOnly", new Object[0]);
+        Method z2 = XposedBackend.resolveMethod(SubSample.class, "abstractOnly", new Object[0]);
+        assertSame("Zero-arg method lookup must be cached", z1, z2);
+    }
+
+    static final class CountingPackageSetting {
+        int pkgLookups;
+        int appIdLookups;
+        final String pkg;
+        final int appId;
+
+        CountingPackageSetting(String pkg, int appId) {
+            this.pkg = pkg;
+            this.appId = appId;
+        }
+
+        public String getPackageName() {
+            pkgLookups++;
+            return pkg;
+        }
+
+        public int getAppId() {
+            appIdLookups++;
+            return appId;
+        }
+    }
+
+    @Test
+    public void appListFilterShortCircuitsNonTargetCallersWithoutReflection() {
+        Set<Integer> targets = new HashSet<>(Collections.singletonList(10323));
+        Set<String> hidden = new HashSet<>(Collections.singletonList("me.weishu.kernelsu"));
+        HookCore.RootHideState state = new HookCore.RootHideState(
+                true, false, targets, hidden, Collections.singleton(10400));
+
+        // System caller (uid 1000) and non-target app (uid 10999) must NEVER trigger reflection on targetSetting
+        CountingPackageSetting sysTarget = new CountingPackageSetting("me.weishu.kernelsu", 10400);
+        XposedBackend.Call sysCall = new XposedBackend.Call(null, new Object[]{sysTarget, 1000});
+        HookCore.applyComputerEngineFilter(sysCall, state);
+        assertFalse(sysCall.resultOverridden);
+        assertEquals("System uid must short-circuit before reflecting targetSetting", 0, sysTarget.pkgLookups);
+        assertEquals(0, sysTarget.appIdLookups);
+
+        CountingPackageSetting otherTarget = new CountingPackageSetting("me.weishu.kernelsu", 10400);
+        XposedBackend.Call otherCall = new XposedBackend.Call(null, new Object[]{otherTarget, 10999});
+        HookCore.applyComputerEngineFilter(otherCall, state);
+        assertFalse(otherCall.resultOverridden);
+        assertEquals("Non-target app must short-circuit before reflecting targetSetting", 0, otherTarget.pkgLookups);
+        assertEquals(0, otherTarget.appIdLookups);
+
+        // Actual target app (uid 10323) MUST still be filtered to Boolean.TRUE
+        CountingPackageSetting hitTarget = new CountingPackageSetting("me.weishu.kernelsu", 10400);
+        XposedBackend.Call hitCall = new XposedBackend.Call(null, new Object[]{hitTarget, 10323});
+        HookCore.applyComputerEngineFilter(hitCall, state);
+        assertTrue(hitCall.resultOverridden);
+        assertEquals(Boolean.TRUE, hitCall.getResult());
+        assertEquals(1, hitTarget.pkgLookups);
     }
 
     @Test

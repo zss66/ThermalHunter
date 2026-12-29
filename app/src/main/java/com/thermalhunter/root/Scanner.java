@@ -39,6 +39,12 @@ final class Scanner {
     private JSONArray wakeupCache;
     private long wakeupTime;
     private final long[] statBuf = new long[6];
+    // 静态 sysfs 缓存：温区 type、CPU 簇拓扑和最大频率在单次开机期间不会变化
+    private List<String[]> thermalZonesStatic; // {tempPath, type}
+    private List<Object[]> cpuPoliciesStatic;  // {name, dir, cpus, maxMhz}
+    // stats.json 按 mtime+length 缓存，避免每 3 秒重读重解析（hook 端每 20 秒才刷新一次）
+    private long hookStatsMtime = -1, hookStatsLen = -1;
+    private JSONObject hookStatsRaw;
 
     private final int ncpu = Math.max(1, Runtime.getRuntime().availableProcessors());
     private final long pageKb;
@@ -509,15 +515,26 @@ final class Scanner {
         JSONObject o = new JSONObject();
         File f = new File("/data/system/thermalhunter/stats.json");
         if (!f.exists()) {
+            hookStatsRaw = null;
+            hookStatsMtime = -1;
+            hookStatsLen = -1;
             o.put("present", false);
             return o;
         }
-        String s = Sys.readAll(f.getAbsolutePath(), 2 << 20);
-        if (s == null) {
-            o.put("present", false);
-            return o;
+        long mtime = f.lastModified();
+        long len = f.length();
+        JSONObject j = hookStatsRaw;
+        if (j == null || mtime != hookStatsMtime || len != hookStatsLen) {
+            String s = Sys.readAll(f.getAbsolutePath(), 2 << 20);
+            if (s == null) {
+                o.put("present", false);
+                return o;
+            }
+            j = new JSONObject(s);
+            hookStatsRaw = j;
+            hookStatsMtime = mtime;
+            hookStatsLen = len;
         }
-        JSONObject j = new JSONObject(s);
         o.put("present", true);
         long now = SystemClock.elapsedRealtime();
         o.put("ageSec", (now - j.optLong("elapsed")) / 1000);
@@ -530,18 +547,28 @@ final class Scanner {
     // ------------------------------------------------------------------ 硬件状态
 
     private JSONArray cpuPolicies() throws Exception {
+        if (cpuPoliciesStatic == null) {
+            List<Object[]> list = new ArrayList<>();
+            String base = "/sys/devices/system/cpu/cpufreq";
+            String[] names = Sys.list(base);
+            java.util.Arrays.sort(names);
+            for (String n : names) {
+                if (!n.startsWith("policy")) continue;
+                String d = base + "/" + n;
+                String cpus = String.valueOf(Sys.readTrim(d + "/related_cpus"));
+                long maxMhz = Sys.readLong(d + "/cpuinfo_max_freq", 0) / 1000;
+                list.add(new Object[]{n, d, cpus, maxMhz});
+            }
+            cpuPoliciesStatic = list;
+        }
         JSONArray arr = new JSONArray();
-        String base = "/sys/devices/system/cpu/cpufreq";
-        String[] names = Sys.list(base);
-        java.util.Arrays.sort(names);
-        for (String n : names) {
-            if (!n.startsWith("policy")) continue;
-            String d = base + "/" + n;
+        for (Object[] p : cpuPoliciesStatic) {
+            String d = (String) p[1];
             JSONObject o = new JSONObject();
-            o.put("name", n);
-            o.put("cpus", String.valueOf(Sys.readTrim(d + "/related_cpus")));
+            o.put("name", (String) p[0]);
+            o.put("cpus", (String) p[2]);
             o.put("cur", Sys.readLong(d + "/scaling_cur_freq", 0) / 1000);
-            o.put("max", Sys.readLong(d + "/cpuinfo_max_freq", 0) / 1000);
+            o.put("max", (Long) p[3]);
             o.put("limit", Sys.readLong(d + "/scaling_max_freq", 0) / 1000);
             o.put("gov", String.valueOf(Sys.readTrim(d + "/scaling_governor")));
             arr.put(o);
@@ -617,17 +644,26 @@ final class Scanner {
     }
 
     private JSONArray thermal() throws Exception {
+        if (thermalZonesStatic == null) {
+            List<String[]> zones = new ArrayList<>();
+            String base = "/sys/class/thermal";
+            for (String n : Sys.list(base)) {
+                if (!n.startsWith("thermal_zone")) continue;
+                String type = Sys.readTrim(base + "/" + n + "/type");
+                if (type != null && !type.isEmpty()) {
+                    zones.add(new String[]{base + "/" + n + "/temp", type});
+                }
+            }
+            thermalZonesStatic = zones;
+        }
         JSONArray arr = new JSONArray();
-        String base = "/sys/class/thermal";
-        for (String n : Sys.list(base)) {
-            if (!n.startsWith("thermal_zone")) continue;
-            String type = Sys.readTrim(base + "/" + n + "/type");
-            long t = Sys.readLong(base + "/" + n + "/temp", Long.MIN_VALUE);
-            if (type == null || t == Long.MIN_VALUE) continue;
+        for (String[] z : thermalZonesStatic) {
+            long t = Sys.readLong(z[0], Long.MIN_VALUE);
+            if (t == Long.MIN_VALUE) continue;
             double c = Math.abs(t) > 1000 ? t / 1000.0 : t;
             if (!validTemp(c)) continue;
             JSONObject o = new JSONObject();
-            o.put("type", type);
+            o.put("type", z[1]);
             o.put("temp", round1(c));
             arr.put(o);
         }

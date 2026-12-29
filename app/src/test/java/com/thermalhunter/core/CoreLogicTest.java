@@ -2,6 +2,9 @@ package com.thermalhunter.core;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -38,5 +41,32 @@ public class CoreLogicTest {
         assertFalse(Analyzer.isBoardZone("tz_shell"));
         assertFalse(Analyzer.isBoardZone("usbcon_ntc"));
         assertFalse(Analyzer.isSocZone("usbcon_ntc"));
+    }
+
+    @Test
+    public void sameKeyOrderDetectsInPlaceUpdatableEntityLists() {
+        Analyzer.Entity a1 = new Analyzer.Entity();
+        a1.key = "app:com.tencent.mm:0";
+        Analyzer.Entity b1 = new Analyzer.Entity();
+        b1.key = "n:100:system_server";
+
+        Analyzer.Entity a2 = new Analyzer.Entity();
+        a2.key = "app:com.tencent.mm:0";
+        Analyzer.Entity b2 = new Analyzer.Entity();
+        b2.key = "n:100:system_server";
+
+        assertTrue(Analyzer.sameKeyOrder(Arrays.asList(a1, b1), Arrays.asList(a2, b2)));
+        assertFalse(Analyzer.sameKeyOrder(Arrays.asList(a1, b1), Arrays.asList(b2, a2)));
+        assertFalse(Analyzer.sameKeyOrder(Collections.singletonList(a1), Arrays.asList(a2, b2)));
+        assertTrue(Analyzer.sameKeyOrder(Collections.emptyList(), Collections.emptyList()));
+    }
+
+    @Test
+    public void profilingOnlyRequestedOnModuleTabs() {
+        assertFalse("Heat ranking tab must not run simpleperf", Monitor.wantsProfilingFor(true, 0));
+        assertTrue("KSU modules tab needs simpleperf for Zygisk attribution", Monitor.wantsProfilingFor(true, 1));
+        assertTrue("LSP modules tab needs simpleperf for module attribution", Monitor.wantsProfilingFor(true, 2));
+        assertFalse("Wakelock tab must not run simpleperf", Monitor.wantsProfilingFor(true, 3));
+        assertFalse("Other bottom-nav pages must not run simpleperf", Monitor.wantsProfilingFor(false, 2));
     }
 }

@@ -1,5 +1,7 @@
 package com.thermalhunter.root;
 
+import android.os.SystemClock;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -20,8 +22,15 @@ import java.util.regex.Pattern;
 final class Display {
     private Display() {}
 
-    /** 当前锁定的 SurfaceFlinger 模式索引；-1 表示未锁定。由 set() 维护，hold() 周期性重应用。 */
+    /** 当前锁定的 SurfaceFlinger 模式索引；-1 表示未锁定。由 set() 维护，hold() 低频保活。 */
+    static final long HOLD_INTERVAL_MS = 60_000L;
     private static volatile int lockedIdx = -1;
+    private static volatile long lastHoldMs;
+
+    static boolean shouldHold(int idx, long nowMs, long lastMs) {
+        if (idx < 0) return false;
+        return lastMs <= 0 || nowMs - lastMs >= HOLD_INTERVAL_MS;
+    }
 
     // DisplayMode{id=0, width=1260, height=2800, ... peakRefreshRate=144.00002 ...}
     private static final Pattern MODE = Pattern.compile(
@@ -64,6 +73,7 @@ final class Display {
         JSONObject o = new JSONObject();
         if (fps <= 0) {
             lockedIdx = -1;
+            lastHoldMs = 0;
             // 交还系统：清掉 AOSP 覆盖；SurfaceFlinger 的锁定会在下次熄/亮屏后自动释放
             Sys.exec("settings", "delete", "system", "min_refresh_rate");
             Sys.exec("settings", "delete", "system", "peak_refresh_rate");
@@ -83,6 +93,7 @@ final class Display {
         Sys.exec("settings", "put", "system", "min_refresh_rate", String.valueOf(fps));
         Sys.exec("settings", "put", "system", "peak_refresh_rate", String.valueOf(fps));
         lockedIdx = idx;
+        lastHoldMs = SystemClock.elapsedRealtime();
         Object[] r = Sys.exec("service", "call", "SurfaceFlinger", "1035", "i32", String.valueOf(idx));
         try { Thread.sleep(400); } catch (InterruptedException ignored) {}
         int got = currentFps();
@@ -97,10 +108,12 @@ final class Display {
     private static final Pattern DM_MODE = Pattern.compile("\\{id=(\\d+), width=\\d+, height=\\d+, fps=([0-9.]+)");
 
     /** 当前锁定的面板模式刷新率（取整）。读 mActiveModeId 而非 renderFrameRate，后者随画面内容变化。 */
-    /** 重新应用已锁定的刷新率（搭 SNAPSHOT 每 3 秒一次；未锁定时为空操作，仅一次廉价的 binder 调用）。 */
+    /** 节流保活已锁定的刷新率（最多每 60 秒一次，避免每 3 秒 fork service call 扰动 SurfaceFlinger 造成滑动卡顿）。 */
     static void hold() {
         int idx = lockedIdx;
-        if (idx < 0) return;
+        long now = SystemClock.elapsedRealtime();
+        if (!shouldHold(idx, now, lastHoldMs)) return;
+        lastHoldMs = now;
         try {
             Sys.exec("service", "call", "SurfaceFlinger", "1035", "i32", String.valueOf(idx));
         } catch (Throwable ignored) {

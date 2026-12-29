@@ -124,17 +124,21 @@ public final class RootSession {
      * 超时则中止会话并返回 null；正常 EOF 也返回 null，由 lastError 区分。
      */
     private String readLineTimeout(long deadline) throws IOException {
+        long start = System.currentTimeMillis();
         while (true) {
             if (reader.ready()) return reader.readLine();
             // ready() 在 EOF 上恒为 false（EOF 不算"就绪"）。进程已退出时直接 readLine
             // 立即取 EOF/残余数据，保留真实错误原因（如 su 拒绝），避免空转到超时。
             if (!isAlive()) return reader.readLine();
-            if (System.currentTimeMillis() > deadline) {
+            long now = System.currentTimeMillis();
+            if (now > deadline) {
                 abortTimeout();
                 return null;
             }
+            long elapsed = now - start;
+            long nap = elapsed < 150 ? 15 : elapsed < 1000 ? 50 : 100;
             try {
-                Thread.sleep(50);
+                Thread.sleep(nap);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException(L.s(R.string.err_interrupted), e);

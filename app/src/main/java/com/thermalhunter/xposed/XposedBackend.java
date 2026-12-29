@@ -3,6 +3,8 @@ package com.thermalhunter.xposed;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Framework-agnostic hooking & reflection bridge shared by the modern libxposed API 102
@@ -167,21 +169,122 @@ interface XposedBackend {
         return null;
     }
 
-    private static Field findField(Class<?> cls, String fieldName) {
+    final class Cache {
+        private static final Field MISSING_FIELD;
+        private static final Method MISSING_METHOD;
+        static final ConcurrentHashMap<Class<?>, ConcurrentHashMap<String, Field>> FIELDS =
+                new ConcurrentHashMap<>();
+        static final ConcurrentHashMap<Class<?>, ConcurrentHashMap<String, Method>> ZERO_ARG_METHODS =
+                new ConcurrentHashMap<>();
+        static final ConcurrentHashMap<MethodKey, Method> ARG_METHODS =
+                new ConcurrentHashMap<>();
+
+        @SuppressWarnings("unused")
+        private static int sentinelField;
+
+        @SuppressWarnings("unused")
+        private static void sentinelMethod() {}
+
+        static {
+            try {
+                MISSING_FIELD = Cache.class.getDeclaredField("sentinelField");
+                MISSING_METHOD = Cache.class.getDeclaredMethod("sentinelMethod");
+            } catch (NoSuchFieldException | NoSuchMethodException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+    }
+
+    final class MethodKey {
+        final Class<?> cls;
+        final String name;
+        final Class<?>[] argTypes;
+        final int hash;
+
+        MethodKey(Class<?> cls, String name, Object[] args) {
+            this.cls = cls;
+            this.name = name;
+            Class<?>[] types = new Class<?>[args.length];
+            for (int i = 0; i < args.length; i++) {
+                types[i] = args[i] == null ? null : args[i].getClass();
+            }
+            this.argTypes = types;
+            this.hash = 31 * (31 * cls.hashCode() + name.hashCode()) + Arrays.hashCode(types);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof MethodKey)) return false;
+            MethodKey other = (MethodKey) o;
+            return cls == other.cls && name.equals(other.name) && Arrays.equals(argTypes, other.argTypes);
+        }
+    }
+
+    static Field findField(Class<?> cls, String fieldName) {
+        ConcurrentHashMap<String, Field> perClass = Cache.FIELDS.get(cls);
+        if (perClass == null) {
+            perClass = new ConcurrentHashMap<>();
+            ConcurrentHashMap<String, Field> prev = Cache.FIELDS.putIfAbsent(cls, perClass);
+            if (prev != null) perClass = prev;
+        }
+        Field cached = perClass.get(fieldName);
+        if (cached != null) return cached == Cache.MISSING_FIELD ? null : cached;
+
+        Field found = null;
         Class<?> cur = cls;
         while (cur != null) {
             try {
                 Field f = cur.getDeclaredField(fieldName);
                 f.setAccessible(true);
-                return f;
+                found = f;
+                break;
             } catch (NoSuchFieldException ignored) {
                 cur = cur.getSuperclass();
             }
         }
-        return null;
+        Field store = found != null ? found : Cache.MISSING_FIELD;
+        Field prev = perClass.putIfAbsent(fieldName, store);
+        Field res = prev != null ? prev : store;
+        return res == Cache.MISSING_FIELD ? null : res;
     }
 
-    private static Method resolveMethod(Class<?> cls, String name, Object[] args) {
+    static Method resolveMethod(Class<?> cls, String name, Object[] args) {
+        if (args.length == 0) {
+            ConcurrentHashMap<String, Method> perClass = Cache.ZERO_ARG_METHODS.get(cls);
+            if (perClass == null) {
+                perClass = new ConcurrentHashMap<>();
+                ConcurrentHashMap<String, Method> prev = Cache.ZERO_ARG_METHODS.putIfAbsent(cls, perClass);
+                if (prev != null) perClass = prev;
+            }
+            Method cached = perClass.get(name);
+            if (cached != null) return cached == Cache.MISSING_METHOD ? null : cached;
+
+            Method found = resolveMethodUncached(cls, name, args);
+            if (found != null) found.setAccessible(true);
+            Method store = found != null ? found : Cache.MISSING_METHOD;
+            Method prev = perClass.putIfAbsent(name, store);
+            Method res = prev != null ? prev : store;
+            return res == Cache.MISSING_METHOD ? null : res;
+        }
+        MethodKey key = new MethodKey(cls, name, args);
+        Method cached = Cache.ARG_METHODS.get(key);
+        if (cached != null) return cached == Cache.MISSING_METHOD ? null : cached;
+
+        Method found = resolveMethodUncached(cls, name, args);
+        if (found != null) found.setAccessible(true);
+        Method store = found != null ? found : Cache.MISSING_METHOD;
+        Method prev = Cache.ARG_METHODS.putIfAbsent(key, store);
+        Method res = prev != null ? prev : store;
+        return res == Cache.MISSING_METHOD ? null : res;
+    }
+
+    private static Method resolveMethodUncached(Class<?> cls, String name, Object[] args) {
         Class<?> cur = cls;
         while (cur != null) {
             Method best = matchInArray(cur.getDeclaredMethods(), name, args);

@@ -596,6 +596,18 @@ public final class Analyzer {
         return t.contains("board") || t.contains("ap_ntc");
     }
 
+    /** 判断两个实体列表的顺序与 key 是否完全一致（一致时列表可就地刷新可见行，免除 ListView 全量重排）。 */
+    public static boolean sameKeyOrder(List<Entity> a, List<Entity> b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            String ka = a.get(i).key;
+            String kb = b.get(i).key;
+            if (ka == null ? kb != null : !ka.equals(kb)) return false;
+        }
+        return true;
+    }
+
     private static void bad(Entity e, String reason) {
         e.reasons.add(reason);
         e.level = BAD;

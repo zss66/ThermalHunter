@@ -45,11 +45,17 @@ final class KsuModules {
         cacheTime = 0;
     }
 
+    private static volatile String cachedRootImpl;
+
     static String rootImpl() {
-        if (Sys.exists("/data/adb/ksud") || Sys.exists("/data/adb/ksu")) return "KernelSU";
-        if (Sys.exists("/data/adb/ap") || Sys.exists("/data/adb/apd")) return "APatch";
-        if (Sys.exists("/data/adb/magisk")) return "Magisk";
-        return "unknown";
+        String r = cachedRootImpl;
+        if (r != null) return r;
+        if (Sys.exists("/data/adb/ksud") || Sys.exists("/data/adb/ksu")) r = "KernelSU";
+        else if (Sys.exists("/data/adb/ap") || Sys.exists("/data/adb/apd")) r = "APatch";
+        else if (Sys.exists("/data/adb/magisk")) r = "Magisk";
+        else r = "unknown";
+        cachedRootImpl = r;
+        return r;
     }
 
     private static void rescan() {
