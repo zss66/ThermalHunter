@@ -77,7 +77,7 @@ final class RootHide {
             "zygisksu", "rezygisk", "zygisk_lsposed", "shamiko", "nohello"
     };
     private static final Pattern KSU_FEATURE_LINE = Pattern.compile(
-            "^\\[(ENABLED|DISABLED)(?:\\s*\\((\\d+)\\))?\\]\\s+([A-Za-z0-9_.-]+)\\s*$"
+            "^\\[(ENABLED|DISABLED)(?:\\s*\\((\\d+)\\))?\\]\\s+([A-Za-z0-9_.-]+)(?:\\s*\\([^)]*\\))?\\s*$"
     );
     private static final Pattern SAFE_KEY = Pattern.compile("^[A-Za-z0-9_.-]+$");
 

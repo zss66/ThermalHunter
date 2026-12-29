@@ -95,10 +95,10 @@ public class RootHideLogicTest {
     @Test
     public void parseKsuFeaturesParsesKsud332Output() {
         String out = "Available Features:\n"
-                + "[ENABLED (1)] kernel_umount\n"
+                + "[ENABLED (1)] kernel_umount (ID=1)\n"
                 + "  Unmount modules for non-root apps\n"
-                + "[DISABLED] selinux_hide\n"
-                + "[UNSUPPORTED] future_feat\n"
+                + "[DISABLED] selinux_hide (ID=4)\n"
+                + "[UNSUPPORTED] future_feat (ID=99)\n"
                 + "[ENABLED] su_compat\n";
 
         Map<String, Integer> features = RootHide.parseKsuFeatures(out);
