@@ -260,6 +260,12 @@ final class Profiler {
         for (int i = 0; i < syms.size(); i++) {
             String sym = syms.get(i);
             String file = i < files.size() ? files.get(i) : "";
+            String nativeMod = nativeModuleOf(file);
+            if (nativeMod != null) {
+                if (hit == null) hit = sym;
+                if (strong == null) strong = nativeMod;
+                continue;
+            }
             String cls = classOf(sym);
             if (cls != null) java = true;
             if (cand == null && strong == null && i < 3 && isBridge(sym)) bridgeNearLeaf = true;
@@ -319,6 +325,21 @@ final class Profiler {
     private static boolean isBridge(String sym) {
         for (String b : BRIDGE_MARKS) if (sym.contains(b)) return true;
         return false;
+    }
+
+    /** 归属位于 KSU/Zygisk 模块目录下的原生 .so 栈帧（排除系统分区）。 */
+    static String nativeModuleOf(String file) {
+        if (file == null || file.isEmpty()) return null;
+        String prefix = KsuModules.MODULES_DIR + "/";
+        int idx = file.indexOf(prefix);
+        if (idx < 0) return null;
+        int start = idx + prefix.length();
+        int slash = file.indexOf('/', start);
+        if (slash <= start) return null;
+        String id = file.substring(start, slash);
+        String rel = file.substring(slash);
+        if (rel.startsWith("/system/") || rel.startsWith("/vendor/") || rel.startsWith("/product/")) return null;
+        return id.toLowerCase().contains("lsposed") ? FRAMEWORK : "ksu:" + id;
     }
 
     private static boolean isSystemFile(String f) {

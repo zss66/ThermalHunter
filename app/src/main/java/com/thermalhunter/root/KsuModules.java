@@ -115,22 +115,74 @@ final class KsuModules {
                 String c = Sys.readAll(base + "/" + s, 256 * 1024);
                 if (c != null) scripts.append(c).append('\n');
             }
-            String sc = scripts.toString();
-            if (sc.contains("thermal") || sc.contains("/sys/class/thermal") || sc.contains("thermal_core")) m.tags.add(T.k("ksu_tag_script_thermal"));
-            if (sc.contains("scaling_min_freq") || sc.contains("scaling_governor") || sc.contains("cpu_boost")
-                    || sc.contains("ged_kpi") || sc.contains("/proc/ppm") || sc.contains("cpuset") || sc.contains("uclamp")) {
-                m.tags.add(T.k("ksu_tag_script_sched"));
-            }
-            if ((sc.contains("while true") || sc.contains("while :") || sc.contains("while [ 1 ]") || sc.contains("until false"))
-                    && sc.contains("sleep")) {
-                m.tags.add(T.k("ksu_tag_loop_script"));
-            }
-            if (sc.contains("/sys/power/wake_lock")) m.tags.add(T.k("ksu_tag_wakelock"));
+            analyzeScriptTags(id, scripts.toString(), m.tags);
             if (m.hasZygisk) m.tags.add(T.k("ksu_tag_zygisk"));
             list.add(m);
         }
         cache = list;
         overlay = ov;
+    }
+
+    /** Pure helper for unit tests: detect thermal/scheduler/daemon-loop/wakelock script heuristics without false positives on comments, thermalhunter paths, or bounded boot-wait loops. */
+    static void analyzeScriptTags(String moduleId, String rawScripts, Set<String> tags) {
+        if (rawScripts == null || rawScripts.isEmpty()) return;
+        StringBuilder code = new StringBuilder();
+        String[] lines = rawScripts.split("\n");
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            code.append(trimmed).append('\n');
+        }
+        String sc = code.toString();
+        String scNoSelf = sc.replace("thermalhunter", "");
+        if (!"thermalhunter_hide".equals(moduleId) && hasThermalControl(scNoSelf)) {
+            tags.add(T.k("ksu_tag_script_thermal"));
+        }
+        if (sc.contains("scaling_min_freq") || sc.contains("scaling_governor") || sc.contains("cpu_boost")
+                || sc.contains("ged_kpi") || sc.contains("/proc/ppm") || sc.contains("cpuset") || sc.contains("uclamp")) {
+            tags.add(T.k("ksu_tag_script_sched"));
+        }
+        if (hasPersistentLoop(lines)) {
+            tags.add(T.k("ksu_tag_loop_script"));
+        }
+        if (sc.contains("/sys/power/wake_lock")) tags.add(T.k("ksu_tag_wakelock"));
+    }
+
+    private static boolean hasThermalControl(String sc) {
+        return sc.contains("/sys/class/thermal") || sc.contains("thermal_core") || sc.contains("thermal-engine")
+                || sc.contains("thermald") || sc.contains("thermal_zone") || sc.contains("mtk_thermal")
+                || sc.contains("mi_thermal") || sc.contains("thermal-hal") || sc.contains("thermal_config")
+                || sc.contains("stop thermal");
+    }
+
+    private static boolean hasPersistentLoop(String[] lines) {
+        boolean inLoop = false;
+        boolean loopHasSleep = false;
+        boolean loopIsBootWait = false;
+        for (String raw : lines) {
+            String t = raw.trim();
+            if (t.isEmpty() || t.startsWith("#")) continue;
+            if (t.contains("while true") || t.contains("while :") || t.contains("while [ 1 ]") || t.contains("until false")) {
+                inLoop = true;
+                loopHasSleep = t.contains("sleep");
+                loopIsBootWait = t.contains("boot_completed");
+                if (t.contains("done")) {
+                    if (loopHasSleep && !loopIsBootWait) return true;
+                    inLoop = false;
+                }
+                continue;
+            }
+            if (!inLoop) continue;
+            if (t.contains("sleep")) loopHasSleep = true;
+            if (t.contains("boot_completed") || t.contains("BOOT_WAIT")) loopIsBootWait = true;
+            if (t.equals("done") || t.endsWith("; done") || t.startsWith("done ")) {
+                if (loopHasSleep && !loopIsBootWait) return true;
+                inLoop = false;
+                loopHasSleep = false;
+                loopIsBootWait = false;
+            }
+        }
+        return inLoop && loopHasSleep && !loopIsBootWait;
     }
 
     static Module find(String id) {

@@ -41,16 +41,28 @@ public final class DrainStats {
 
     static {
         String[] kv = {
-                "scrn", "comp_screen", "blue", "comp_bt", "camera", "comp_camera", "cam", "comp_camera",
+                "scrn", "comp_screen", "screen", "comp_screen", "blue", "comp_bt", "bluetooth", "comp_bt",
+                "camera", "comp_camera", "cam", "comp_camera",
                 "audio", "comp_audio", "video", "comp_video", "flashlight", "comp_flashlight", "flash", "comp_flashlight",
-                "cell", "comp_cell", "radio", "comp_cell", "sensors", "comp_sensors", "gnss", "comp_location",
-                "gps", "comp_location", "wifi", "comp_wifi", "memory", "comp_memory", "phone", "comp_phone", "ambi", "comp_aod",
-                "idle", "comp_idle", "wakelock", "comp_wakelock", "user", "comp_other_users", "unacc", "comp_unaccounted",
-                "over", "comp_overcounted",
+                "cell", "comp_cell", "radio", "comp_cell", "mobile_radio", "comp_cell",
+                "sensors", "comp_sensors", "gnss", "comp_location",
+                "gps", "comp_location", "wifi", "comp_wifi", "memory", "comp_memory", "phone", "comp_phone",
+                "ambi", "comp_aod", "ambient_display", "comp_aod",
+                "idle", "comp_idle", "wakelock", "comp_wakelock", "user", "comp_other_users",
+                "unacc", "comp_unaccounted", "over", "comp_overcounted", "???", "comp_other",
         };
         COMPONENTS.put("cpu", "CPU");
         for (int i = 0; i < kv.length; i += 2) COMPONENTS.put(kv[i], T.k(kv[i + 1]));
     }
+
+    private static final java.util.regex.Pattern GLOBAL_COMP_RE =
+            java.util.regex.Pattern.compile("^\\s{4}([a-zA-Z0-9_]+):\\s+([0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)");
+    private static final java.util.regex.Pattern UID_HEAD_RE =
+            java.util.regex.Pattern.compile("^\\s{2}UID\\s+([^:]+):");
+    private static final java.util.regex.Pattern COMP_KV_RE =
+            java.util.regex.Pattern.compile("(?<![:\\w])([a-zA-Z0-9_]+)=([0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)");
+    private static final java.util.regex.Pattern USER_UID_RE =
+            java.util.regex.Pattern.compile("^u(\\d+)(ai|a|s|i)(\\d+)$");
 
     private static final class Uid {
         final int uid;
@@ -245,11 +257,14 @@ public final class DrainStats {
         JSONArray apps = new JSONArray();
         for (Uid u : list) {
             if (apps.length() >= 80) break;
-            if (u.mah < 0.05 && u.wlMs < MIN && u.cpuMs < MIN && u.alarms < 10) continue;
+            if (u.mah < 0.05 && u.wlMs < MIN && u.cpuMs < MIN && u.topMs < MIN && u.alarms < 10) continue;
             JSONObject j = new JSONObject();
             j.put("uid", u.uid);
             JSONArray pa = new JSONArray();
             List<String> pl = pkgs.get(u.uid);
+            if ((pl == null || pl.isEmpty()) && u.uid >= 100_000) {
+                pl = pkgs.get(u.uid % 100_000);
+            }
             if (pl != null) for (int i = 0; i < pl.size() && i < 4; i++) pa.put(pl.get(i));
             j.put("pkgs", pa);
             j.put("mah", round1(u.mah));
@@ -273,6 +288,182 @@ public final class DrainStats {
         o.put("wakeReasons", topNameTime(wakeReasons, 6));
         // app_process has no Application context. Diagnose and translate on the app side.
         return o;
+    }
+
+    /**
+     * Fallback when {@code dumpsys batterystats -c} fails per-UID power validation (e.g. a vendor
+     * ROM's Wi-Fi power counter explodes into millions of mAh and poisons every UID's total).
+     * Parses only the {@code Estimated power use (mAh):} section from {@code dumpsys batterystats},
+     * detects and excludes out-of-range global components, and sums each UID's remaining valid
+     * per-component mAh values.
+     */
+    public static boolean mergeEstimatedPower(JSONObject report, BufferedReader in)
+            throws IOException, JSONException {
+        if (report == null || !report.optBoolean("ok")) return false;
+        boolean inSection = false;
+        boolean inGlobal = false;
+        boolean expectUidSummary = false;
+        int currentUid = -1;
+
+        Map<String, Double> globalComponents = new HashMap<>();
+        java.util.LinkedHashSet<String> excludedComponents = new java.util.LinkedHashSet<>();
+        Map<Integer, Double> uidPower = new HashMap<>();
+        Map<Integer, Double> uidScreen = new HashMap<>();
+
+        String line;
+        while ((line = in.readLine()) != null) {
+            if (!inSection) {
+                if (line.trim().startsWith("Estimated power use")) {
+                    inSection = true;
+                }
+                continue;
+            }
+            if (line.isEmpty()) continue;
+            int indent = leadingSpaces(line);
+            String trimmed = line.trim();
+            if (indent <= 2 && !trimmed.startsWith("UID ")) {
+                // Reached the next top-level section after Estimated power use.
+                break;
+            }
+            if (indent == 4 && trimmed.equals("Global")) {
+                inGlobal = true;
+                expectUidSummary = false;
+                continue;
+            }
+            if (inGlobal) {
+                if (indent == 4) {
+                    java.util.regex.Matcher gm = GLOBAL_COMP_RE.matcher(line);
+                    if (gm.find()) {
+                        String comp = gm.group(1).toLowerCase(Locale.ROOT);
+                        double val = parsePower(gm.group(2));
+                        if (!validMah(val)) {
+                            excludedComponents.add(comp);
+                        } else if (val > 0) {
+                            globalComponents.put(comp, val);
+                        }
+                    }
+                    continue;
+                } else if (indent > 4) {
+                    // Sub-scopes under Global such as "(on battery, screen on)"
+                    continue;
+                } else {
+                    inGlobal = false;
+                }
+            }
+
+            java.util.regex.Matcher um = UID_HEAD_RE.matcher(line);
+            if (um.find()) {
+                currentUid = parseUidToken(um.group(1).trim());
+                expectUidSummary = currentUid >= 0;
+                continue;
+            }
+            if (expectUidSummary) {
+                expectUidSummary = false;
+                if (indent >= 6 && !trimmed.startsWith("(")) {
+                    double sum = 0;
+                    double scr = 0;
+                    java.util.regex.Matcher cm = COMP_KV_RE.matcher(line);
+                    while (cm.find()) {
+                        String comp = cm.group(1).toLowerCase(Locale.ROOT);
+                        double val = parsePower(cm.group(2));
+                        if (excludedComponents.contains(comp) || !validMah(val)) {
+                            if (!validMah(val)) excludedComponents.add(comp);
+                            continue;
+                        }
+                        sum += val;
+                        if ("screen".equals(comp)) scr = val;
+                    }
+                    if (sum > 0 && validMah(sum)) {
+                        uidPower.merge(currentUid, sum, Double::sum);
+                        if (scr > 0 && validMah(scr)) uidScreen.merge(currentUid, scr, Double::sum);
+                    }
+                }
+            }
+        }
+
+        if (uidPower.isEmpty()) return false;
+        double uidTotal = 0;
+        for (double v : uidPower.values()) uidTotal += Math.max(0, v);
+        if (uidTotal <= 0 || !validMah(uidTotal)) return false;
+
+        JSONArray apps = report.optJSONArray("apps");
+        if (apps != null) {
+            List<JSONObject> sorted = new ArrayList<>(apps.length());
+            for (int i = 0; i < apps.length(); i++) {
+                JSONObject a = apps.getJSONObject(i);
+                int uid = a.optInt("uid");
+                Double mah = uidPower.get(uid);
+                Double scr = uidScreen.get(uid);
+                a.put("mah", mah != null ? round1(mah) : 0);
+                a.put("screenMah", scr != null ? round1(scr) : 0);
+                sorted.add(a);
+            }
+            sorted.sort((x, y) -> {
+                int c = Double.compare(y.optDouble("mah", 0), x.optDouble("mah", 0));
+                return c != 0 ? c : Long.compare(
+                        y.optLong("cpuMs") + y.optLong("wlMs"),
+                        x.optLong("cpuMs") + x.optLong("wlMs"));
+            });
+            JSONArray outApps = new JSONArray();
+            for (JSONObject a : sorted) outApps.put(a);
+            report.put("apps", outApps);
+        }
+
+        if (!globalComponents.isEmpty()) {
+            List<Map.Entry<String, Double>> comps = new ArrayList<>(globalComponents.entrySet());
+            comps.sort((x, y) -> Double.compare(y.getValue(), x.getValue()));
+            JSONArray ca = new JSONArray();
+            for (Map.Entry<String, Double> e : comps) {
+                if (ca.length() >= 8) break;
+                if (!validMah(e.getValue())) continue;
+                ca.put(new JSONObject().put("name", componentName(e.getKey())).put("mah", round1(e.getValue())));
+            }
+            report.put("components", ca);
+        }
+
+        report.put("appPowerAvailable", true);
+        report.put("uidMah", round1(uidTotal));
+        if (!excludedComponents.isEmpty()) {
+            JSONArray ex = new JSONArray();
+            for (String comp : excludedComponents) ex.put(componentName(comp));
+            report.put("excludedPowerComponents", ex);
+        }
+        return true;
+    }
+
+    static String componentName(String key) {
+        String name = COMPONENTS.get(key);
+        return name != null ? name : key;
+    }
+
+    /** Parses Android UserHandle.formatUid tokens (e.g. "1000", "u0a322", "u999a322", "u0s1000", "u0i12"). */
+    static int parseUidToken(String token) {
+        if (token == null || token.isEmpty()) return -1;
+        char c0 = token.charAt(0);
+        if (c0 >= '0' && c0 <= '9') {
+            return toInt(token);
+        }
+        java.util.regex.Matcher m = USER_UID_RE.matcher(token);
+        if (!m.matches()) return -1;
+        int user = toInt(m.group(1));
+        String kind = m.group(2);
+        int id = toInt(m.group(3));
+        if (user < 0 || id < 0) return -1;
+        int appId;
+        switch (kind) {
+            case "a": appId = 10_000 + id; break;
+            case "s": appId = id; break;
+            case "i": appId = 99_000 + id; break;
+            case "ai": appId = 90_000 + id; break;
+            default: return -1;
+        }
+        return user * 100_000 + appId;
+    }
+
+    private static int leadingSpaces(String s) {
+        int i = 0;
+        while (i < s.length() && s.charAt(i) == ' ') i++;
+        return i;
     }
 
     // ------------------------------------------------------------------ 判定

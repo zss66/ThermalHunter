@@ -82,6 +82,18 @@ public final class RootMain {
         } finally {
             p.destroy();
         }
+        // 部分厂商 ROM 的某个硬件功耗计数（如 Wi-Fi）单位异常，会污染 -c 里所有 uid 的总 mAh；
+        // 回退读取 batterystats 的 Estimated power use 区块，按组件剔除异常项后恢复单应用耗电。
+        if (r.optBoolean("ok") && !r.optBoolean("appPowerAvailable")) {
+            Process fp = new ProcessBuilder("dumpsys", "batterystats").redirectErrorStream(true).start();
+            fp.getOutputStream().close();
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(fp.getInputStream(), StandardCharsets.UTF_8), 1 << 16)) {
+                com.thermalhunter.core.DrainStats.mergeEstimatedPower(r, in);
+            } catch (Throwable ignored) {
+            } finally {
+                fp.destroy();
+            }
+        }
         return r;
     }
 
@@ -121,6 +133,8 @@ public final class RootMain {
                 return act.setAppEnabled(strArg(a, 1), intArg(a, 2, 0), true);
             case "APP_LIMITS":
                 return AppLimits.handle(strArg(a, 1), intArg(a, 2, -1), strArg(a, 3));
+            case "APP_LIMITS_LIST":
+                return AppLimits.listActive();
             case "KSU_KILL":
                 return act.killKsuProcs(strArg(a, 1));
             case "KSU_DISABLE":

@@ -626,4 +626,17 @@
     <string name="soft_reboot_footer">Redémarrage à chaud (recharger le framework)</string>
     <string name="soft_reboot_msg">Redémarre Zygote et system_server en quelques secondes pour recharger les portées LSPosed.</string>
     <string name="soft_reboot_phone">Redémarrage à chaud (soft reboot)</string>
+    <string name="comp_other">Autre</string>
+    <string name="dp_excluded_power_note">Compteur système anormal exclu (%1$s) ; les autres estimations par application sont affichées.</string>
+    <string name="an_sys_server_cpu">CPU élevé durable de system_server %1$s%% (partagé par les services système et modules)</string>
+    <string name="cap_alarms">Réveils/m</string>
+    <string name="sec_thermal_zones">Capteurs thermiques (%1$d)</string>
+    <string name="thermal_sheet_sub">Mesures en temps réel triées par température</string>
+    <string name="thermal_session_peak">Pic de session : %1$s°C · max %2$s (%3$s%%)</string>
+    <string name="thermal_session_peak_simple">Pic de session : %1$s°C</string>
+    <string name="limits_active_sec">Actuellement limitées (%1$d)</string>
+    <string name="limits_active_bg">Arrière-plan bloqué</string>
+    <string name="limits_active_net">Réseau bloqué</string>
+    <string name="limits_active_net_partial">Réseau partiel</string>
+    <string name="limits_pick_other">Choisir une autre application…</string>
 </resources>

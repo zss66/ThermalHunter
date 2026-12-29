@@ -132,14 +132,14 @@ final class Scanner {
             prevTotal = cpu[0];
             prevIdle = cpu[1];
         }
-        double totalUsage = dTotal > 0 ? (dTotal - dIdle) * 100.0 / dTotal : 0;
+        double totalUsage = dTotal > 0 ? (dTotal - dIdle) * 100.0 / dTotal : -1;
 
         List<Proc> procs = readProcs(dTotal);
         attributeKsu(procs);
         currentProcsForAgg = procs;
 
         JSONObject cpuObj = new JSONObject();
-        cpuObj.put("usage", round1(totalUsage));
+        cpuObj.put("usage", totalUsage >= 0 ? round1(totalUsage) : -1);
         cpuObj.put("policies", cpuPolicies());
         out.put("cpu", cpuObj);
         out.put("gpu", gpu());
@@ -260,8 +260,8 @@ final class Scanner {
                 p.uid = st.uid;
                 resolvePackage(p);
             }
-            // 只有应用进程用到 adj（前台 / 后台 / 缓存判定），其余进程不读，省下数百次文件读取
-            p.adj = "app".equals(p.kind) ? (int) Sys.readLong("/proc/" + pid + "/oom_score_adj", 0) : 0;
+            // 只有应用进程用到 adj（前台 / 后台 / 缓存判定）；非应用进程设为 1001 避免被误判为 adj=0 前台
+            p.adj = "app".equals(p.kind) ? (int) Sys.readLong("/proc/" + pid + "/oom_score_adj", 1001) : 1001;
             list.add(p);
         }
         prevTicks.keySet().retainAll(alive);

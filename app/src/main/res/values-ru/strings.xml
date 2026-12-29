@@ -626,4 +626,17 @@
     <string name="soft_reboot_footer">Горячая перезагрузка (перезапуск фреймворка)</string>
     <string name="soft_reboot_msg">Перезапускает Zygote и system_server за секунды для обновления областей LSPosed.</string>
     <string name="soft_reboot_phone">Горячая перезагрузка (мягкий перезапуск)</string>
+    <string name="comp_other">Прочее</string>
+    <string name="dp_excluded_power_note">Исключён аномальный счётчик системы (%1$s); показаны остальные оценки по приложениям.</string>
+    <string name="an_sys_server_cpu">Высокая нагрузка system_server %1$s%% (разделяется системными службами и модулями)</string>
+    <string name="cap_alarms">Буд./мин</string>
+    <string name="sec_thermal_zones">Датчики температуры (%1$d)</string>
+    <string name="thermal_sheet_sub">Текущие показания по убыванию температуры</string>
+    <string name="thermal_session_peak">Пик сессии: %1$s°C · макс. %2$s (%3$s%%)</string>
+    <string name="thermal_session_peak_simple">Пик сессии: %1$s°C</string>
+    <string name="limits_active_sec">Ограничено сейчас (%1$d)</string>
+    <string name="limits_active_bg">Фон блок.</string>
+    <string name="limits_active_net">Сеть блок.</string>
+    <string name="limits_active_net_partial">Частично</string>
+    <string name="limits_pick_other">Выбрать другое приложение…</string>
 </resources>

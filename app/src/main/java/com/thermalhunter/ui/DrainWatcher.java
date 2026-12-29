@@ -112,7 +112,25 @@ public final class DrainWatcher extends BroadcastReceiver {
 
     /** 后台没有常驻会话，直接用一次性 su 读取；带超时，避免卡住广播。 */
     private static JSONObject readViaSu() throws Exception {
-        Process p = new ProcessBuilder("su", "-c", "dumpsys batterystats -c").redirectErrorStream(true).start();
+        JSONObject rep = runSuDrainCmd("dumpsys batterystats -c", DrainStats::parse);
+        if (rep != null && rep.optBoolean("ok") && !rep.optBoolean("appPowerAvailable")) {
+            try {
+                runSuDrainCmd("dumpsys batterystats", in -> {
+                    DrainStats.mergeEstimatedPower(rep, in);
+                    return rep;
+                });
+            } catch (Throwable ignored) {
+            }
+        }
+        return rep;
+    }
+
+    private interface DrainReader {
+        JSONObject read(BufferedReader in) throws Exception;
+    }
+
+    private static JSONObject runSuDrainCmd(String cmd, DrainReader reader) throws Exception {
+        Process p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
         p.getOutputStream().close();
         Thread killer = new Thread(() -> {
             try {
@@ -124,7 +142,7 @@ public final class DrainWatcher extends BroadcastReceiver {
         killer.setDaemon(true);
         killer.start();
         try (BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8), 1 << 16)) {
-            return DrainStats.parse(in);
+            return reader.read(in);
         } finally {
             killer.interrupt();
             p.destroy();
@@ -291,7 +309,9 @@ public final class DrainWatcher extends BroadcastReceiver {
             name = pm.getApplicationLabel(ai).toString();
         } catch (Throwable ignored) {
         }
-        return pk.length() > 1 ? L.s(R.string.name_and_more, name) : name;
+        String base = pk.length() > 1 ? L.s(R.string.name_and_more, name) : name;
+        int user = uid / 100000;
+        return user > 0 ? L.s(R.string.an_scope_user, base, String.valueOf(user)) : base;
     }
 
     // ------------------------------------------------------------------ 文件

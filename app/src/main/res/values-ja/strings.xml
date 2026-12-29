@@ -626,4 +626,17 @@
     <string name="soft_reboot_footer">ホットリブート（フレームワーク再読込）</string>
     <string name="soft_reboot_msg">完全な再起動を行わず数秒で Zygote と system_server を再起動します。LSPosed スコープの再読込に使います。</string>
     <string name="soft_reboot_phone">ホットリブート（ソフトリブート）</string>
+    <string name="comp_other">その他</string>
+    <string name="dp_excluded_power_note">異常なシステム消費電力値（%1$s）を除外し、残りのアプリ消費電力を表示しています。</string>
+    <string name="an_sys_server_cpu">system_server の高 CPU が継続 %1$s%%（システムサービスとフレームワークモジュールで共有）</string>
+    <string name="cap_alarms">起床/分</string>
+    <string name="sec_thermal_zones">温度センサー詳細（%1$d）</string>
+    <string name="thermal_sheet_sub">各サーマルゾーンのリアルタイム温度（高い順）</string>
+    <string name="thermal_session_peak">セッション最高：%1$s°C · 最高負荷 %2$s（%3$s%%）</string>
+    <string name="thermal_session_peak_simple">セッション最高：%1$s°C</string>
+    <string name="limits_active_sec">制限中のアプリ（%1$d）</string>
+    <string name="limits_active_bg">バックグラウンド制限</string>
+    <string name="limits_active_net">通信遮断</string>
+    <string name="limits_active_net_partial">一部遮断</string>
+    <string name="limits_pick_other">別のアプリを選択…</string>
 </resources>

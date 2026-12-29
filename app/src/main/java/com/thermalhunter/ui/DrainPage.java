@@ -179,6 +179,20 @@ final class DrainPage {
         if (!appPowerAvailable) {
             body.addView(u.note(L.s(R.string.dp_app_power_unavailable), u.dim),
                     Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
+        } else {
+            JSONArray excluded = r.optJSONArray("excludedPowerComponents");
+            if (excluded != null && excluded.length() > 0) {
+                List<String> names = new ArrayList<>();
+                for (int i = 0; i < excluded.length(); i++) {
+                    String n = excluded.optString(i);
+                    if (!n.isEmpty()) names.add(n);
+                }
+                if (!names.isEmpty()) {
+                    body.addView(u.note(L.s(R.string.dp_excluded_power_note,
+                            TextUtils.join(L.s(R.string.list_sep), names)), u.dim),
+                            Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
+                }
+            }
         }
         if (!flagged.isEmpty()) {
             section(L.s(R.string.dp_sec_flagged, flagged.size()));

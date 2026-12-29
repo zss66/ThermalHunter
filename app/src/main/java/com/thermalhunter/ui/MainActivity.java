@@ -91,7 +91,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private final View[][] navItems = new View[PAGE_NAMES.length][]; // {item, pill, icon, label, dot}
     private DrainPage drainPage;
     private LinearLayout settingsBody;
-    private TextView toolHideDesc, toolVpnDesc, toolCompatDesc, toolShotDesc, toolFloatDesc, toolRefreshDesc;
+    private TextView toolHideDesc, toolVpnDesc, toolCompatDesc, toolShotDesc, toolLimitsDesc, toolFloatDesc, toolRefreshDesc;
     private final EntityAdapter adapter = new EntityAdapter();
     private final Runnable hideSnack = () -> snack.animate().alpha(0f).translationY(20f).setDuration(200)
             .withEndAction(() -> snack.setVisibility(View.GONE)).start();
@@ -364,6 +364,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         hr.addView(heroPower);
         hr.addView(heroPowerSub);
         hero.addView(hr, Ui.lp(-2, -2, u.dp(12), 0, 0, 0));
+        hero.setOnClickListener(v -> showThermalSheet());
         header.addView(hero, Ui.lp(-1, -2, 0, u.dp(14), 0, 0));
 
         // 负载卡片：CPU 各簇频率 + GPU
@@ -499,9 +500,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 Ui.lp(-1, -2, 0, 0, 0, 0));
 
         col.addView(u.sectionTitle(L.s(R.string.page_drain)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
-        TextView limitsDesc = u.text(L.s(R.string.limits_tool_desc), 12, u.dim, false);
+        toolLimitsDesc = u.text(L.s(R.string.limits_tool_desc), 12, u.dim, false);
         col.addView(menuCard(R.drawable.ic_battery, u.accent, L.s(R.string.limits_title),
-                limitsDesc, this::openAppLimitsPicker));
+                toolLimitsDesc, this::openAppLimitsOverview));
 
         col.addView(u.sectionTitle(L.s(R.string.sec_display)), Ui.lp(-1, -2, 0, u.dp(20), 0, u.dp(8)));
         toolRefreshDesc = u.text(refreshSummary(), 12, u.dim, false);
@@ -528,6 +529,16 @@ public class MainActivity extends Activity implements Monitor.Listener {
         CompatFix.query((ok, msg, st) -> {
             if (isFinishing() || isDestroyed()) return;
             toolCompatDesc.setText(ok ? compatDesc(st) : L.s(R.string.need_root_tap));
+        });
+        mon.call("APP_LIMITS_LIST", r -> {
+            if (isFinishing() || isDestroyed() || toolLimitsDesc == null) return;
+            if (!r.optBoolean("ok")) {
+                toolLimitsDesc.setText(L.s(R.string.limits_tool_desc));
+                return;
+            }
+            JSONArray items = r.optJSONArray("items");
+            int n = items == null ? 0 : items.length();
+            toolLimitsDesc.setText(n > 0 ? L.s(R.string.limits_active_sec, n) : L.s(R.string.limits_tool_desc));
         });
     }
 
@@ -646,7 +657,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
         // 负载卡片
         List<String> ls = new ArrayList<>();
         JSONObject cpu = s.optJSONObject("cpu");
-        if (cpu != null) ls.add("CPU " + Analyzer.fmt(cpu.optDouble("usage")) + "%");
+        if (cpu != null) {
+            ls.add(r.cpuUsageAvg >= 0 ? "CPU " + Analyzer.fmt(r.cpuUsageAvg) + "%" : "CPU --");
+        }
         JSONObject gpu = s.optJSONObject("gpu");
         if (gpu != null && (gpu.has("util") || gpu.has("mhz"))) {
             String g = "GPU";
@@ -710,12 +723,15 @@ public class MainActivity extends Activity implements Monitor.Listener {
         emptyText.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
-    /** 异常卡片的副标题：列出前几个异常对象的名称。 */
+    /** 异常卡片的副标题：列出前几个可清理的异常对象名称（与 badCount / cleanTargets 口径一致）。 */
     private String cleanPreview(Analyzer.Result r) {
         List<String> names = new ArrayList<>();
         for (List<Entity> l : java.util.Arrays.asList(r.heat, r.ksu, r.lsp)) {
             for (Entity e : l) {
-                if (e.level == Analyzer.BAD && names.size() < 3 && !names.contains(u.label(e))) names.add(u.label(e));
+                if (e.level == Analyzer.BAD && !e.isProtected && !e.isSelf
+                        && names.size() < 3 && !names.contains(u.label(e))) {
+                    names.add(u.label(e));
+                }
             }
         }
         if (names.isEmpty()) return L.s(R.string.clean_tap);
@@ -1107,6 +1123,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         mon.call(command + action, result -> {
             if (isFinishing() || isDestroyed()) return;
             if (result.optBoolean("ok")) {
+                if (page == PAGE_TOOLS) refreshToolDescs();
                 showAppLimits(pkg, user, name);
             } else {
                 new Sheet(this, u).title(L.s(R.string.limits_title), name)
@@ -1656,6 +1673,108 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
     // ------------------------------------------------------------------ 应用选择列表
 
+    /** 点击温度卡片：展示本次会话温度峰值与实时各温区传感器明细。 */
+    private void showThermalSheet() {
+        Analyzer.Result r = result;
+        if (r == null) return;
+        Sheet s = new Sheet(this, u).title(L.s(R.string.sec_thermal_zones, r.thermalZones.size()),
+                L.s(R.string.thermal_sheet_sub));
+        if (r.peakTemp > -999) {
+            String peakMsg;
+            if (r.peakCulprit != null && !r.peakCulprit.isEmpty() && r.peakCulpritCpu >= 1.0) {
+                Object[] info = u.appInfo(r.peakCulprit);
+                String culpritName = info[0] != null ? (String) info[0] : r.peakCulprit;
+                peakMsg = L.s(R.string.thermal_session_peak, Analyzer.fmt(r.peakTemp), culpritName, Analyzer.fmt(r.peakCulpritCpu));
+            } else {
+                peakMsg = L.s(R.string.thermal_session_peak_simple, Analyzer.fmt(r.peakTemp));
+            }
+            s.add(u.note(peakMsg, u.heatColor(r.peakTemp)), Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+        }
+        if (!r.thermalZones.isEmpty()) {
+            LinearLayout box = u.col();
+            box.setPadding(u.dp(12), u.dp(8), u.dp(12), u.dp(8));
+            box.setBackground(Ui.round(u.sunken, u.dp(14)));
+            int limit = Math.min(25, r.thermalZones.size());
+            for (int i = 0; i < limit; i++) {
+                Analyzer.ThermalZone z = r.thermalZones.get(i);
+                LinearLayout row = u.row();
+                TextView name = u.text(z.type, 12, u.fg, false);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                row.addView(name, Ui.weight(1));
+                TextView val = u.text(Analyzer.fmt(z.temp) + "°C", 12, u.heatColor(z.temp), true);
+                val.setFontFeatureSettings("tnum");
+                row.addView(val, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
+                box.addView(row, Ui.lp(-1, -2, 0, i > 0 ? u.dp(6) : 0, 0, 0));
+            }
+            s.add(box, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+        }
+        s.action(L.s(R.string.close), Sheet.NORMAL, null).show();
+    }
+
+    /** 应用限制总览：先展示当前已生效的后台/联网限制列表，便于回看与解除，再提供选择其他应用入口。 */
+    private void openAppLimitsOverview() {
+        mon.call("APP_LIMITS_LIST", r -> {
+            if (isFinishing() || isDestroyed()) return;
+            JSONArray items = r.optBoolean("ok") ? r.optJSONArray("items") : null;
+            int n = items == null ? 0 : items.length();
+            if (toolLimitsDesc != null) {
+                toolLimitsDesc.setText(n > 0 ? L.s(R.string.limits_active_sec, n) : L.s(R.string.limits_tool_desc));
+            }
+            if (n == 0) {
+                openAppLimitsPicker();
+                return;
+            }
+            Sheet s = new Sheet(this, u).title(L.s(R.string.limits_title), L.s(R.string.limits_active_sec, n));
+            LinearLayout box = u.col();
+            for (int i = 0; i < n; i++) {
+                JSONObject it = items.optJSONObject(i);
+                if (it == null) continue;
+                String pkg = it.optString("pkg");
+                int user = it.optInt("user", 0);
+                boolean bg = it.optBoolean("bgBlocked");
+                String net = it.optString("network", "allowed");
+                Object[] info = u.appInfo(pkg);
+                String label = info[0] != null ? (String) info[0] : pkg;
+                if (user > 0) label = L.s(R.string.an_scope_user, label, String.valueOf(user));
+                final String finalLabel = label;
+
+                LinearLayout row = u.row();
+                row.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
+                row.setBackground(u.ripple(Ui.round(u.sunken, u.dp(14))));
+                FrameLayout av = u.avatar(36);
+                u.bindAvatar(av, (android.graphics.drawable.Drawable) info[1], label, 0xFF10B981);
+                row.addView(av, Ui.lp(u.dp(36), u.dp(36), 0, 0, u.dp(10), 0));
+                LinearLayout tc = u.col();
+                TextView tv = u.text(label, 14, u.fg, true);
+                tv.setSingleLine(true);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tc.addView(tv);
+                TextView pv = u.text(pkg, 11, u.dim, false);
+                pv.setSingleLine(true);
+                pv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                tc.addView(pv);
+                row.addView(tc, Ui.weight(1));
+                if (bg) {
+                    row.addView(u.chip(L.s(R.string.limits_active_bg), u.warn), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+                }
+                if ("blocked".equals(net)) {
+                    row.addView(u.chip(L.s(R.string.limits_active_net), u.bad), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+                } else if ("partial".equals(net)) {
+                    row.addView(u.chip(L.s(R.string.limits_active_net_partial), u.warn), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
+                }
+                row.setOnClickListener(v -> {
+                    s.dismiss();
+                    showAppLimits(pkg, user, finalLabel);
+                });
+                box.addView(row, Ui.lp(-1, -2, 0, i > 0 ? u.dp(8) : 0, 0, 0));
+            }
+            s.add(box, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+            s.action(L.s(R.string.limits_pick_other), Sheet.PRIMARY, this::openAppLimitsPicker);
+            s.action(L.s(R.string.close), Sheet.NORMAL, null).show();
+        });
+    }
+
     private void openAppLimitsPicker() {
         appPicker.open(L.s(R.string.limits_title), L.s(R.string.limits_pick_app), L.s(R.string.limits_note),
                 java.util.Collections.emptySet(), null,
@@ -1872,6 +1991,16 @@ public class MainActivity extends Activity implements Monitor.Listener {
                     h.caption.setText(L.s(R.string.cap_host_idle));
                     frac = 0;
                 }
+            } else if (tab == 0 && e.type == Analyzer.APP && e.level == Analyzer.BAD && e.cpuAvg < 3.0
+                    && e.wlFrac >= Analyzer.WL_FRAC_BAD) {
+                h.value.setText(Math.round(e.wlFrac * 100) + "%");
+                h.caption.setText(L.s(R.string.cap_wl));
+                frac = Math.max(0, e.wlFrac);
+            } else if (tab == 0 && e.type == Analyzer.APP && e.level == Analyzer.BAD && e.cpuAvg < 3.0
+                    && e.alarmsPerMin >= Analyzer.ALARM_PER_MIN_BAD) {
+                h.value.setText(Analyzer.fmt(e.alarmsPerMin));
+                h.caption.setText(L.s(R.string.cap_alarms));
+                frac = Math.min(1.0, e.alarmsPerMin / 20.0);
             } else {
                 h.value.setText(Analyzer.fmt(e.cpuAvg) + "%");
                 h.caption.setText("CPU");

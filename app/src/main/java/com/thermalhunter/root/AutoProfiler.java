@@ -26,7 +26,7 @@ import java.util.Set;
  */
 final class AutoProfiler implements Runnable {
 
-    private static final int PERIOD_MS = 30_000, IDLE_RECHECK_MS = 10_000, WINDOW_SEC = 15, FREQ = 40;
+    private static final int PERIOD_MS = 25_000, IDLE_RECHECK_MS = 10_000, WARMUP_SEC = 8, WINDOW_SEC = 12, FREQ = 99;
     private static final double MIN_HOST_CPU = 2.0;   // 宿主进程（单核%）低于此值不采样
     private static final double EMA = 0.6;             // 新窗口的权重
     private static final long DEMAND_TIMEOUT_MS = 20_000;
@@ -34,6 +34,7 @@ final class AutoProfiler implements Runnable {
     private final Scanner scanner;
     private volatile boolean enabled = true;
     private volatile boolean broken;                   // simpleperf 不可用，停止尝试
+    private volatile boolean warmedUp;
     private volatile long lastDemand;
     private volatile JSONObject latest;
     private final Map<String, Double> emaCpu = new HashMap<>();
@@ -101,7 +102,8 @@ final class AutoProfiler implements Runnable {
         }
         Profiler.Window w;
         try {
-            w = Profiler.sample(targets, WINDOW_SEC, FREQ);
+            w = Profiler.sample(targets, warmedUp ? WINDOW_SEC : WARMUP_SEC, FREQ);
+            warmedUp = true;
         } catch (Exception e) {
             String msg = String.valueOf(e.getMessage());
             if (msg.contains("r_no_simpleperf")) broken = true;

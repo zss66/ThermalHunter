@@ -626,4 +626,17 @@
     <string name="soft_reboot_footer">Hot-Reboot (System-Framework neu laden)</string>
     <string name="soft_reboot_msg">Startet Zygote und system_server in Sekunden neu, um LSPosed-Scopes neu zu laden.</string>
     <string name="soft_reboot_phone">Hot-Reboot (Soft-Reboot)</string>
+    <string name="comp_other">Sonstiges</string>
+    <string name="dp_excluded_power_note">Fehlerhafter System-Verbrauchszähler (%1$s) ausgeschlossen; übrige App-Schätzungen werden angezeigt.</string>
+    <string name="an_sys_server_cpu">system_server dauerhaft hohe CPU-Last %1$s%% (geteilt von Systemdiensten und System-Modulen)</string>
+    <string name="cap_alarms">Weck./Min</string>
+    <string name="sec_thermal_zones">Temperatursensoren (%1$d)</string>
+    <string name="thermal_sheet_sub">Echtzeitwerte nach Temperatur sortiert</string>
+    <string name="thermal_session_peak">Sitzungsspitze: %1$s°C · höchster %2$s (%3$s%%)</string>
+    <string name="thermal_session_peak_simple">Sitzungsspitze: %1$s°C</string>
+    <string name="limits_active_sec">Derzeit eingeschränkt (%1$d)</string>
+    <string name="limits_active_bg">Hintergr. gesperrt</string>
+    <string name="limits_active_net">Netz gesperrt</string>
+    <string name="limits_active_net_partial">Teilw. gesperrt</string>
+    <string name="limits_pick_other">Andere App wählen…</string>
 </resources>

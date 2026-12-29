@@ -55,7 +55,7 @@ public final class Monitor {
     // 工作模式：auto = 先试 root，失败再用 Shizuku；root = 仅 root；shizuku = 仅 Shizuku（ADB）
     public static final String[] MODES = {"auto", "root", "shizuku"};
 
-    private static final long INTERVAL_MS = 3000, SLOW_INTERVAL_MS = 5000, RETRY_MS = 5000, IDLE_CLOSE_MS = 60_000;
+    private static final long INTERVAL_MS = 3000, SLOW_INTERVAL_MS = 5000, RETRY_MS = 5000, IDLE_CLOSE_MS = 60_000, MIN_KICK_GAP_MS = 800;
     private static Monitor instance;
 
     public static synchronized Monitor get(Context ctx) {
@@ -73,6 +73,7 @@ public final class Monitor {
     private volatile Analyzer.Result last;
     private volatile boolean rootFailed;   // auto 模式下 root 已失败，不再反复申请
     private volatile boolean shizukuAsked; // 已弹过 Shizuku 授权
+    private volatile long lastTickMs;
     private final Runnable tickR = this::tick;
     private final Runnable idleClose = () -> {
         if (listeners.isEmpty()) root.close();
@@ -119,11 +120,13 @@ public final class Monitor {
         return last;
     }
 
-    /** 立即采样一次。 */
+    /** 立即采样一次（防抖：距上次采样不足 800ms 时延后执行，避免背靠背零差值快照）。 */
     public void kick() {
         if (listeners.isEmpty()) return;
         bg.removeCallbacks(tickR);
-        bg.post(tickR);
+        long wait = MIN_KICK_GAP_MS - (android.os.SystemClock.elapsedRealtime() - lastTickMs);
+        if (wait > 0 && lastTickMs > 0) bg.postDelayed(tickR, wait);
+        else bg.post(tickR);
     }
 
     /** 切换工作模式后调用：关闭当前会话，按新模式重连。 */
@@ -208,6 +211,7 @@ public final class Monitor {
             if (lockFps > 0) root.safeCall("REFRESH_SET " + lockFps);
         }
         // 没人需要自动归因时告诉 root 端，20 秒后它就停止 simpleperf 采样
+        lastTickMs = android.os.SystemClock.elapsedRealtime();
         JSONObject snap = root.safeCall(profilingWanted() ? "SNAPSHOT" : "SNAPSHOT 0");
         if (snap.optBoolean("ok")) {
             fillBattery(snap);

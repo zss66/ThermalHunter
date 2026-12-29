@@ -626,4 +626,17 @@
     <string name="soft_reboot_footer">熱重啟（重載系統框架）</string>
     <string name="soft_reboot_msg">數秒內重啟 Zygote 與系統框架，無需完全重啟手機，用於重載 LSPosed 作用域與框架狀態。</string>
     <string name="soft_reboot_phone">熱重啟（軟重啟）</string>
+    <string name="comp_other">其他元件</string>
+    <string name="dp_excluded_power_note">已自動剔除系統異常功耗項（%1$s），其餘應用程式耗電正常統計。</string>
+    <string name="an_sys_server_cpu">system_server 持續高 CPU %1$s%%（由系統服務與系統框架模組共享）</string>
+    <string name="cap_alarms">喚醒/分</string>
+    <string name="sec_thermal_zones">溫度感測器明細（%1$d）</string>
+    <string name="thermal_sheet_sub">各溫區即時讀數（依溫度降序）</string>
+    <string name="thermal_session_peak">本次工作階段峰值：%1$s°C · 當時最高 %2$s（%3$s%%）</string>
+    <string name="thermal_session_peak_simple">本次工作階段峰值：%1$s°C</string>
+    <string name="limits_active_sec">目前已限制（%1$d）</string>
+    <string name="limits_active_bg">已禁背景</string>
+    <string name="limits_active_net">已禁聯網</string>
+    <string name="limits_active_net_partial">部分禁網</string>
+    <string name="limits_pick_other">選擇其他應用程式…</string>
 </resources>

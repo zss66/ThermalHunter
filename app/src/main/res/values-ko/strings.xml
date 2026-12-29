@@ -626,4 +626,17 @@
     <string name="soft_reboot_footer">핫 리부트 (시스템 프레임워크 재시작)</string>
     <string name="soft_reboot_msg">전체 재부팅 없이 몇 초 내에 Zygote와 system_server를 재시작하여 LSPosed 범위를 다시 불러옵니다.</string>
     <string name="soft_reboot_phone">핫 리부트 (소프트 리부트)</string>
+    <string name="comp_other">기타</string>
+    <string name="dp_excluded_power_note">비정상 시스템 전력 항목(%1$s)을 제외하고 나머지 앱 소비 전력을 표시합니다.</string>
+    <string name="an_sys_server_cpu">system_server 지속적 높은 CPU %1$s%% (시스템 서비스 및 시스템 범위 모듈 공유)</string>
+    <string name="cap_alarms">기상/분</string>
+    <string name="sec_thermal_zones">온도 센서 상세(%1$d)</string>
+    <string name="thermal_sheet_sub">실시간 온도 측정값(높은 순)</string>
+    <string name="thermal_session_peak">세션 최고: %1$s°C · 최고 부하 %2$s(%3$s%%)</string>
+    <string name="thermal_session_peak_simple">세션 최고: %1$s°C</string>
+    <string name="limits_active_sec">현재 제한됨(%1$d)</string>
+    <string name="limits_active_bg">백그라운드 차단</string>
+    <string name="limits_active_net">네트워크 차단</string>
+    <string name="limits_active_net_partial">일부 차단</string>
+    <string name="limits_pick_other">다른 앱 선택…</string>
 </resources>

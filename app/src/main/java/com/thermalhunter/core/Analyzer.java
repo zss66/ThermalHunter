@@ -29,13 +29,40 @@ public final class Analyzer {
     static final double CPU_BG = 10;          // 后台(adj>=200)进程
     static final double CPU_CACHED = 3;       // 缓存进程(adj>=900)理应几乎不占 CPU
     static final double CPU_NATIVE = 20;      // 非系统关键的 native 进程
+    static final double CPU_SYS_SERVER_WARN = 45; // system_server 由系统服务与模块共享，高负载仅标可疑
+    static final double CPU_PROTECTED_NATIVE_WARN = 40; // 其他受保护系统原生进程，高负载仅标可疑
     static final double CPU_KSU = 5;          // KSU 模块进程合计
     static final double CPU_LSP_SELF = 8;     // LSP 模块自身进程
     static final double LSP_MEASURED_BAD = 5;  // 自动归因：模块代码实测占用（单核%）
     static final double LSP_MEASURED_WARN = 2;
     static final double CPU_KERNEL_WARN = 30; // 内核线程(只提示，不可杀)
-    static final double WL_FRAC_BAD = 0.5;    // 后台应用持锁时间占比
-    static final double ALARM_PER_MIN_BAD = 6;
+    public static final double WL_FRAC_BAD = 0.5;    // 后台应用持锁时间占比
+    public static final double ALARM_PER_MIN_BAD = 6;
+    private static final int MAX_HISTORY = 60;
+
+    public static final class ThermalZone {
+        public final String type;
+        public final double temp;
+
+        ThermalZone(String type, double temp) {
+            this.type = type;
+            this.temp = temp;
+        }
+    }
+
+    public static final class HistoryPoint {
+        public final long t;
+        public final double temp;
+        public final long powerMw;
+        public final double cpuUsage;
+
+        HistoryPoint(long t, double temp, long powerMw, double cpuUsage) {
+            this.t = t;
+            this.temp = temp;
+            this.powerMw = powerMw;
+            this.cpuUsage = cpuUsage;
+        }
+    }
 
     public static final class Entity {
         public int type;
@@ -80,6 +107,7 @@ public final class Analyzer {
         public final List<Entity> wake = new ArrayList<>();   // 有唤醒数据的应用
         public double maxTemp = -999, batteryTemp = -999, skinTemp = -999;
         public String maxTempZone = "";
+        public double cpuUsageAvg = -1;
         public long powerMw = -1;
         public boolean discharging;
         public boolean hookOk;
@@ -87,10 +115,23 @@ public final class Analyzer {
         public int badCount;
         /** root 进程返回的自动归因状态（可能为 null）。 */
         public JSONObject prof;
+        /** 实时有效温度传感器明细（按温度降序）。 */
+        public final List<ThermalZone> thermalZones = new ArrayList<>();
+        /** 本次会话最近温度/功耗/CPU 轨迹（最多 60 个点）。 */
+        public final List<HistoryPoint> history = new ArrayList<>();
+        /** 本次会话峰值温度及当时 CPU 最高实体。 */
+        public double peakTemp = -999;
+        public String peakCulprit = "";
+        public double peakCulpritCpu;
     }
 
     private final ArrayDeque<Map<String, Double>> cpuHistory = new ArrayDeque<>();
+    private final ArrayDeque<Double> cpuUsageHistory = new ArrayDeque<>();
     private final ArrayDeque<Object[]> hookHistory = new ArrayDeque<>(); // {elapsedMs, pkgs JSONObject}
+    private final ArrayDeque<HistoryPoint> sessionHistory = new ArrayDeque<>();
+    private double sessionPeakTemp = -999;
+    private String sessionPeakCulprit = "";
+    private double sessionPeakCulpritCpu;
 
     public Result update(JSONObject s) {
         Result r = new Result();
@@ -98,20 +139,25 @@ public final class Analyzer {
         int selfPid = s.optInt("selfPid", -1);
 
         // ---------------- 温度与功耗
+        double shellTemp = -999, boardTemp = -999;
         JSONArray th = s.optJSONArray("thermal");
         if (th != null) {
             for (int i = 0; i < th.length(); i++) {
                 JSONObject z = th.optJSONObject(i);
-                String type = z.optString("type").toLowerCase();
+                String rawType = z.optString("type");
+                String type = rawType.toLowerCase();
                 double t = z.optDouble("temp");
+                r.thermalZones.add(new ThermalZone(rawType, t));
                 if (isSocZone(type) && t > r.maxTemp) {
                     r.maxTemp = t;
-                    r.maxTempZone = z.optString("type");
+                    r.maxTempZone = rawType;
                 }
-                if ((type.contains("shell") || type.contains("skin") || type.contains("board") || type.contains("ap_ntc"))
-                        && t > r.skinTemp) r.skinTemp = t;
+                if (isShellZone(type) && t > shellTemp) shellTemp = t;
+                else if (isBoardZone(type) && t > boardTemp) boardTemp = t;
             }
+            Collections.sort(r.thermalZones, (a, b) -> Double.compare(b.temp, a.temp));
         }
+        r.skinTemp = shellTemp > -999 ? shellTemp : boardTemp;
         JSONObject bat = s.optJSONObject("battery");
         if (bat != null) {
             r.batteryTemp = bat.optDouble("tempC", -999);
@@ -167,7 +213,9 @@ public final class Analyzer {
                 e.pidNames.add(type == APP ? p.optString("cmd").split(" ")[0] : name);
                 e.cpuNow += p.optDouble("cpu");
                 e.rssKb += p.optLong("rss");
-                e.minAdj = Math.min(e.minAdj, p.optInt("adj"));
+                if (type == APP) {
+                    e.minAdj = Math.min(e.minAdj, p.optInt("adj", 1001));
+                }
                 if (pid == selfPid || Protect.isProtectedProcName(p.optString("cmd")) || Protect.isProtectedProcName(name)
                         || (type == APP && Protect.PKGS.contains(pkg))) {
                     e.isProtected = true;
@@ -187,8 +235,26 @@ public final class Analyzer {
                 if (v != null) sum += v;
             }
             e.cpuAvg = sum / cpuHistory.size();
-            e.foreground = e.minAdj == 0;
+            e.foreground = e.type == APP && e.minAdj == 0;
             totalCpu += e.cpuAvg;
+        }
+        JSONObject cpuObj = s.optJSONObject("cpu");
+        int ncpu = Math.max(1, s.optInt("ncpu", 8));
+        if (cpuObj != null) {
+            double rawUsage = cpuObj.optDouble("usage", -1);
+            if (rawUsage >= 0) {
+                cpuUsageHistory.addLast(rawUsage);
+                while (cpuUsageHistory.size() > WINDOW) cpuUsageHistory.removeFirst();
+            }
+        }
+        if (!cpuUsageHistory.isEmpty()) {
+            double uSum = 0;
+            for (double v : cpuUsageHistory) uSum += v;
+            double avgUsage = uSum / cpuUsageHistory.size();
+            double procFloor = Math.min(100.0, totalCpu / ncpu);
+            r.cpuUsageAvg = Math.round(Math.max(avgUsage, procFloor) * 10) / 10.0;
+        } else if (totalCpu > 0) {
+            r.cpuUsageAvg = Math.round(Math.min(100.0, totalCpu / ncpu) * 10) / 10.0;
         }
 
         // ---------------- LSPosed hook 数据（唤醒锁/闹钟）
@@ -268,7 +334,7 @@ public final class Analyzer {
         // ---------------- 规则判定
         for (Entity e : heat.values()) {
             if (r.discharging && r.powerMw > 0 && totalCpu > 0) {
-                e.powerMw = Math.round(r.powerMw * 0.7 * e.cpuAvg / totalCpu); // 约 70% 功耗归于 CPU 负载分摊
+                e.powerMw = estimateProcPowerMw(r.powerMw, e.cpuAvg, totalCpu);
             }
             String c = fmt(e.cpuAvg);
             switch (e.type) {
@@ -283,6 +349,10 @@ public final class Analyzer {
                     if (e.ksuId != null) {
                         e.tags.add(L.s(R.string.an_tag_ksu, e.ksuId));
                         if (e.cpuAvg >= CPU_KSU) bad(e, L.s(R.string.an_ksu_proc_cpu, c));
+                    } else if ("system_server".equals(e.title)) {
+                        if (e.cpuAvg >= CPU_SYS_SERVER_WARN) warn(e, L.s(R.string.an_sys_server_cpu, c));
+                    } else if (e.isProtected) {
+                        if (e.cpuAvg >= CPU_PROTECTED_NATIVE_WARN) warn(e, L.s(R.string.an_native_cpu, c));
                     } else if (e.cpuAvg >= CPU_NATIVE) {
                         bad(e, L.s(R.string.an_native_cpu, c));
                     }
@@ -293,7 +363,7 @@ public final class Analyzer {
             }
             if (e.foreground && e.level == BAD) e.tags.add(L.s(R.string.adj_fg));
             e.heat = e.cpuAvg + Math.max(0, e.wlFrac) * 20 + Math.min(30, Math.max(0, e.alarmsPerMin)) * 0.5
-                    + (e.level == BAD ? 1000 : 0);
+                    + (e.level == BAD ? 1000 : e.level == WARN ? 50 : 0);
         }
         r.heat.addAll(heat.values());
         r.heat.removeIf(e -> e.type == KERNEL && e.cpuAvg < 1 && e.level == OK);
@@ -443,6 +513,32 @@ public final class Analyzer {
         for (Entity e : r.heat) if (e.level == BAD && !e.isProtected && !e.isSelf) r.badCount++;
         for (Entity e : r.ksu) if (e.level == BAD) r.badCount++;
         for (Entity e : r.lsp) if (e.level == BAD) r.badCount++;
+
+        // ---------------- 会话趋势与峰值记录
+        double mainTemp = r.maxTemp > -999 ? r.maxTemp : r.skinTemp > -999 ? r.skinTemp : r.batteryTemp;
+        if (mainTemp > -999) {
+            sessionHistory.addLast(new HistoryPoint(s.optLong("t"), mainTemp, r.discharging ? r.powerMw : 0, r.cpuUsageAvg));
+            while (sessionHistory.size() > MAX_HISTORY) sessionHistory.removeFirst();
+            if (mainTemp > sessionPeakTemp) {
+                sessionPeakTemp = mainTemp;
+                Entity topCpu = null;
+                for (Entity e : r.heat) {
+                    if (e.isSelf) continue;
+                    if (topCpu == null || e.cpuAvg > topCpu.cpuAvg) topCpu = e;
+                }
+                if (topCpu != null && topCpu.cpuAvg >= 1.0) {
+                    sessionPeakCulprit = topCpu.title;
+                    sessionPeakCulpritCpu = topCpu.cpuAvg;
+                } else {
+                    sessionPeakCulprit = "";
+                    sessionPeakCulpritCpu = 0;
+                }
+            }
+        }
+        r.history.addAll(sessionHistory);
+        r.peakTemp = sessionPeakTemp;
+        r.peakCulprit = sessionPeakCulprit;
+        r.peakCulpritCpu = sessionPeakCulpritCpu;
         return r;
     }
 
@@ -476,9 +572,28 @@ public final class Analyzer {
         return best == null ? "" : L.s(R.string.an_where, best);
     }
 
+    /**
+     * 按进程单核 CPU 占用估算其分摊功耗（mW）：
+     * 轻负载时屏幕/基带/GPU 占主要功耗，避免把整机 70% 功耗硬分摊给仅有的少数活跃进程；
+     * 高负载时（totalCpu >= 140%）所有活跃进程合计最多分摊整机功耗的 70%。
+     */
+    static long estimateProcPowerMw(long totalPowerMw, double procCpuAvg, double totalProcCpu) {
+        if (totalPowerMw <= 0 || procCpuAvg <= 0 || totalProcCpu <= 0) return 0;
+        double cpuBudgetFrac = Math.min(0.7, totalProcCpu / 200.0);
+        return Math.round(totalPowerMw * cpuBudgetFrac * procCpuAvg / totalProcCpu);
+    }
+
     static boolean isSocZone(String t) {
         return t.contains("cpu") || t.contains("soc") || t.contains("mtktscpu") || t.contains("gpu")
                 || t.contains("apu") || t.contains("tsens") || t.contains("core");
+    }
+
+    static boolean isShellZone(String t) {
+        return t.contains("shell") || t.contains("skin");
+    }
+
+    static boolean isBoardZone(String t) {
+        return t.contains("board") || t.contains("ap_ntc");
     }
 
     private static void bad(Entity e, String reason) {

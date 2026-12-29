@@ -8,8 +8,8 @@ android {
         applicationId 'com.thermalhunter'
         minSdk 29
         targetSdk 35
-        versionCode 23
-        versionName '1.5.1'
+        versionCode 24
+        versionName '1.5.2'
     }
 
     // 固定签名：从环境变量或 keystore.properties 读取；都没有时回退到 debug 签名
@@ -117,8 +117,8 @@ tasks.matching { it.name == 'assembleRelease' }.configureEach {
 
 dependencies {
     compileOnly project(':xposed-stub')
-    // 新 libxposed API：LSPosed 2.x 识别新式模块（META-INF/xposed/），消除 legacy「已弃用」警告
-    compileOnly 'io.github.libxposed:api:101.0.1'
+    // 新 libxposed API 102（minApiVersion=101 兼容 101/102）：LSPosed 2.x 识别为最新 API 102 模块
+    compileOnly 'io.github.libxposed:api:102.0.0'
     // Shizuku：无 root 时通过无线调试（ADB）以 shell 身份运行采集进程
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'

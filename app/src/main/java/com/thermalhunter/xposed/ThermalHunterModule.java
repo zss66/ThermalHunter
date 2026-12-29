@@ -6,15 +6,13 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 /**
- * 新 libxposed API 入口（LSPosed 2.x）。LSPosed 2.x 把 assets/xposed_init + manifest
- * meta-data 的 legacy 声明标记为「已弃用功能」，本类 + META-INF/xposed/ 声明文件让
- * 模块被识别为新式模块，警告消除；同时保留 legacy 声明与 HookEntry 以兼容旧框架。
- * hook 实现完全复用 HookEntry.install（XposedBridge/XposedHelpers 在 LSPosed 2.x
- * 运行时仍被完整支持，逻辑零改动）。
+ * 新 libxposed API 102 入口（minApiVersion=101，兼容 LSPosed 2.x API 101/102）。
+ * 配合 META-INF/xposed/ 声明文件让模块被识别为新式 API 102 模块；同时保留 legacy 声明与
+ * HookEntry 以兼容旧框架，HookEntry.install 内置幂等守卫避免重复挂钩。
  *
  * 注意：system_server 在新 API 里不会触发 onPackageLoaded（系统包由
  * onSystemServerStarting 单独回调，且包名标识为 "system" 而非 "android"），
- * 故必须同时覆盖两个回调。
+ * 故必须同时覆盖两个回调；onPackageLoaded 仍在 API 101/102 通用生效。
  */
 public final class ThermalHunterModule extends XposedModule {
 

@@ -626,4 +626,17 @@
     <string name="soft_reboot_footer">Hot reboot (reload system framework)</string>
     <string name="soft_reboot_msg">Restarts Zygote and system_server in seconds without a full reboot. Needed to reload LSPosed scopes and framework state.</string>
     <string name="soft_reboot_phone">Hot reboot (soft reboot)</string>
+    <string name="comp_other">Other</string>
+    <string name="dp_excluded_power_note">Excluded abnormal system power counter (%1$s); remaining per-app estimates are shown.</string>
+    <string name="an_sys_server_cpu">system_server sustained high CPU %1$s%% (shared by system services and system-scope modules)</string>
+    <string name="cap_alarms">Wakeups/m</string>
+    <string name="sec_thermal_zones">Thermal sensors (%1$d)</string>
+    <string name="thermal_sheet_sub">Real-time readings sorted by temperature</string>
+    <string name="thermal_session_peak">Session peak: %1$s°C · highest %2$s (%3$s%%)</string>
+    <string name="thermal_session_peak_simple">Session peak: %1$s°C</string>
+    <string name="limits_active_sec">Currently restricted (%1$d)</string>
+    <string name="limits_active_bg">BG blocked</string>
+    <string name="limits_active_net">Net blocked</string>
+    <string name="limits_active_net_partial">Net partial</string>
+    <string name="limits_pick_other">Choose another app…</string>
 </resources>

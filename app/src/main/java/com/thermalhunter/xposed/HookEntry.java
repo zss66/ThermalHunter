@@ -72,18 +72,26 @@ public class HookEntry implements IXposedHookLoadPackage {
      * 新入口的存在只为消除 LSPosed 2.x 对 legacy 声明方式的「已弃用」警告；
      * hook 实现继续走久经实战验证的 XposedBridge/XposedHelpers（LSPosed 2.x 运行时仍完整支持）。
      */
+    private static final java.util.concurrent.atomic.AtomicBoolean sSelfInstalled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicBoolean sSystemInstalled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     static void install(String packageName, ClassLoader cl) {
         if ("com.thermalhunter".equals(packageName)) {
+            if (!sSelfInstalled.compareAndSet(false, true)) return;
             try {
                 XposedHelpers.findAndHookMethod("com.thermalhunter.core.ModuleStatus", cl,
                         "isActive", XC_MethodReplacement.returnConstant(true));
             } catch (Throwable t) {
+                sSelfInstalled.set(false);
                 XposedBridge.log(TAG + "self hook failed: " + t);
             }
             return;
         }
         // LSPosed 只会在 system_server 中以 "android" 回调
         if ("android".equals(packageName)) {
+            if (!sSystemInstalled.compareAndSet(false, true)) return;
             Stats.start();
             hookWakeLocks(cl);
             hookAlarms(cl);
