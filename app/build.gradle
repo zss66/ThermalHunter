@@ -52,6 +52,67 @@ android {
         ]
     }
     lint { checkReleaseBuilds false; abortOnError false }
+    sourceSets {
+        main {
+            assets.srcDir(layout.buildDirectory.dir('generated/ksu-assets'))
+        }
+    }
+}
+
+def ksuVersionName = android.defaultConfig.versionName
+def ksuVersionCode = android.defaultConfig.versionCode
+
+def packageKsuModule = tasks.register('packageKsuModule', Zip) {
+    group = 'build'
+    description = 'Package companion KernelSU module thermalhunter_hide.zip into generated assets'
+    archiveFileName = 'thermalhunter_hide.zip'
+    destinationDirectory = layout.buildDirectory.dir('generated/ksu-assets')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    inputs.property('ksuVersionName', ksuVersionName)
+    inputs.property('ksuVersionCode', ksuVersionCode)
+
+    from(rootProject.file('ksu-module')) {
+        exclude 'test_module.sh'
+        exclude 'module.prop'
+        exclude '**/*.sh'
+        exclude 'META-INF/com/google/android/update-binary'
+        filePermissions { unix('0644') }
+    }
+    from(rootProject.file('ksu-module')) {
+        exclude 'test_module.sh'
+        include '**/*.sh'
+        include 'META-INF/com/google/android/update-binary'
+        filePermissions { unix('0755') }
+    }
+    from(rootProject.file('ksu-module/module.prop')) {
+        filePermissions { unix('0644') }
+        filter { String line ->
+            if (line.startsWith('version=')) return "version=v${ksuVersionName}"
+            if (line.startsWith('versionCode=')) return "versionCode=${ksuVersionCode}"
+            return line
+        }
+    }
+}
+
+def copyKsuModuleRelease = tasks.register('copyKsuModuleRelease', Copy) {
+    group = 'build'
+    description = 'Copy thermalhunter_hide.zip to build/outputs/ksu for release publishing'
+    dependsOn(packageKsuModule)
+    from(packageKsuModule.flatMap { it.archiveFile })
+    into(layout.buildDirectory.dir('outputs/ksu'))
+    rename { "ThermalHunter-Hide-${ksuVersionName}.zip" }
+}
+
+tasks.matching {
+    it.name == 'preBuild' || (it.name.startsWith('merge') && it.name.endsWith('Assets'))
+}.configureEach {
+    dependsOn(packageKsuModule)
+}
+
+tasks.matching { it.name == 'assembleRelease' }.configureEach {
+    finalizedBy(copyKsuModuleRelease)
 }
 
 dependencies {
