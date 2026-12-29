@@ -67,6 +67,10 @@ This project turns ThermalHunter into a cohesive **non-invasive Root Hiding & Di
 - **Xposed API:** Dual entry (`ThermalHunterModule` libxposed API 101 + legacy `HookEntry`). `scope.list` MUST remain strictly `android` and `com.thermalhunter` — no new LSPosed scopes required.
 - **Multi-language i18n:** All user-facing strings must be added to all 8 resource directories (`values`, `values-zh`, `values-b+zh+Hant`, `values-ja`, `values-ko`, `values-ru`, `values-de`, `values-fr`); root-process messages use `T.k(...)` tokens translated by `L.tr(...)`.
 - **Shizuku Mode Graceful Degradation:** Non-root Shizuku mode (`Os.getuid() != 0`) must return clean unavailable errors for root-only hide commands (`HIDE_*`) without crashing.
+- **Hot-Reboot First (Soft Reboot Compatibility):** The user requires **hot reboot (soft reboot: `setprop ctl.restart zygote` / restarting `system_server` + `zygote`)** rather than cold reboot during workflows. Therefore:
+  - Every live fix (`HIDE_FIX_COMPAT_CLEAN`, `HIDE_FIX_KSU_FEATURE`, `HIDE_FIX_PROPS_NOW`, `HIDE_FIX_TRICKY_SYNC`, `HIDE_SAVE_CONFIG`) must take effect immediately without requiring a cold reboot.
+  - `HIDE_MODULE_INSTALL` installs the KSU module via `ksud module install` AND immediately runs live-safe initialization (config dir, compat cleanup, `resetprop -n` if enabled, `ksu_susfs` if available, `target.txt` sync) so the user doesn't have to cold-reboot to benefit.
+  - `RootHideUi` / `Actions` provides a **Hot Reboot (`SOFT_REBOOT`)** action (`setprop ctl.restart zygote`) wherever a framework reload is needed (e.g., after installing/updating ThermalHunter's `system_server` hook or cleaning LSPosed scopes).
 - **Build & Release:** CI runs on GitHub Actions `ubuntu-latest` (`.github/workflows/build-apk.yml`), which builds the release APK and (after this change) also builds and publishes `ThermalHunter-Hide-<version>.zip`. Local verification can run pure-JVM tests or Android SDK builds where available.
 
 ---
@@ -237,9 +241,11 @@ New `RootHide` class wired into `RootMain.java` (gated under `needsRoot(cmd)` fo
 | `HIDE_FIX_COMPAT_CLEAN` | Immediately `umount` `/sys/fs/selinux/enforce` via global mount namespace (`nsenter -t 1 -m` / `su -M`) and `rm -f /data/local/tmp/thermalhunter_compat_enforce`. |
 | `HIDE_FIX_LSP_SCOPES <base64-json-pkgs>` | Remove specified protected package names from all enabled LSPosed modules' scope in `/data/adb/lspd/config/modules_config.db` (skipping `system`/`android`/`com.thermalhunter`), invalidate `LspModules` cache, and report reboot required. |
 | `HIDE_FIX_PROPS_NOW` | Immediately apply safe `resetprop -n` fixes for mismatched boot/build props AND enable `PROP_SPOOF=1` in `config.conf` for persistence. |
-| `HIDE_FIX_TRICKY_SYNC` | Append protected package names into `/data/adb/tricky_store/target.txt` (idempotent, preserving existing entries and `!`/`?` suffixes). |
+| `HIDE_FIX_TRICKY_SYNC` | Append protected package names (and core Google Pay / GMS packages `com.google.android.gms!`, `com.google.android.gsf!`, `com.android.vending!`, `com.google.android.apps.walletnfcrel` when installed) into `/data/adb/tricky_store/target.txt` (idempotent, preserving existing entries and `!`/`?` suffixes). |
+| `HIDE_FIX_TRICKY_ENABLE` | Re-enable an installed-but-disabled `tricky_store` module via `ksud module enable tricky_store` (fallback removing `/data/adb/modules/tricky_store/disable`). |
 | `HIDE_FIX_KSU_FEATURE <name> <0\|1>` | Safely toggle a supported official KernelSU 3.x kernel feature (`selinux_hide`, `kernel_umount`) via `/data/adb/ksud feature set <name> <val> && /data/adb/ksud feature save`. |
-| `HIDE_MODULE_INSTALL <zip-path>` | Install/update the bundled `thermalhunter_hide.zip` using `/data/adb/ksud module install <zip>` (fallback: `magisk --install-module <zip>` or `/data/adb/apd module install <zip>`), preserving existing `/data/adb/thermalhunter_hide/config.conf` & `targets.list`. |
+| `HIDE_MODULE_INSTALL <zip-path>` | Install/update the bundled `thermalhunter_hide.zip` using `/data/adb/ksud module install <zip>` (fallback: `magisk --install-module <zip>` or `/data/adb/apd module install <zip>`), preserving existing `/data/adb/thermalhunter_hide/config.conf` & `targets.list`, and immediately applying live-safe actions without requiring a cold reboot. |
+| `SOFT_REBOOT` | Perform a hot/soft reboot (`setprop ctl.restart zygote`) to reload `system_server` hooks without cold-booting the kernel. |
 
 #### Diagnostic Checks Performed by `HIDE_DIAG`
 Each check returns `{ id, level: "ok"|"warn"|"bad", title, detail, fixAction, fixLabel }`:
@@ -267,8 +273,8 @@ Each check returns `{ id, level: "ok"|"warn"|"bad", title, detail, fixAction, fi
    - Checks Android SDK level (`>= 30`), whether `HMA`/`HMAL` (`com.tsng.hidemyapplist`, `org.frknkrc44.hma_oss`, KSU module `hma*`) is active, and whether ThermalHunter `appListHide` is ON.
    - On Android 10 (API 29) without HMA: `warn` ("Android 11+ required"). On Android 11+: `bad` if neither hides them; `warn` if BOTH HMA and ThermalHunter `appListHide` are ON simultaneously or if `targets` is empty; `ok` if cleanly covered.
 8. **`trickystore`**:
-   - Checks `/data/adb/modules/tricky_store` (not disabled), `/data/adb/tricky_store/keybox.xml`, and `/data/adb/tricky_store/target.txt`.
-   - `ok` if installed + keybox present + all `targets` covered; `warn` if `targets` missing from `target.txt` (Fix: `HIDE_FIX_TRICKY_SYNC`) or TrickyStore not installed (informational guidance for Strong Integrity).
+   - Checks `/data/adb/modules/tricky_store` (installed vs disabled), `/data/adb/tricky_store/keybox.xml`, `/data/adb/tricky_store/security_patch.txt` vs `ro.build.version.security_patch`, and `/data/adb/tricky_store/target.txt` (covering both `targets` and installed Google Pay / GMS packages `com.google.android.gms`, `com.google.android.gsf`, `com.android.vending`, `com.google.android.apps.walletnfcrel`).
+   - `bad` if `tricky_store` is installed but **disabled** (Fix: `HIDE_FIX_TRICKY_ENABLE`) or `keybox.xml` is missing; `warn` if protected/Google Pay packages are missing from `target.txt` (Fix: `HIDE_FIX_TRICKY_SYNC`), if `security_patch.txt` lags behind system security patch, or if TrickyStore is not installed; `ok` if enabled + keybox present + targets covered.
 9. **`vpn_status`**:
    - Checks if a `tun*`/`wg*` interface is currently up (`/sys/class/net`) while protected financial apps are not in `vpnhide.json` -> `warn` with link to VPN Hide picker.
 
