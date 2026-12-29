@@ -87,7 +87,8 @@ public final class RootMain {
 
     /** 以 shell 身份运行时（Shizuku 模式）没有权限执行的命令前缀。 */
     private static boolean needsRoot(String cmd) {
-        return cmd.startsWith("KSU_") || cmd.startsWith("LSP_") || cmd.equals("AUTOPROF");
+        return cmd.startsWith("KSU_") || cmd.startsWith("LSP_") || cmd.equals("AUTOPROF")
+                || cmd.startsWith("HIDE_") || cmd.equals("SOFT_REBOOT");
     }
 
     private static JSONObject handle(String[] a, Scanner s, Actions act) throws Exception {
@@ -96,6 +97,9 @@ public final class RootMain {
             o.put("ok", false);
             o.put("error", T.k("r_shizuku_unavailable"));
             return o;
+        }
+        if (a[0].startsWith("HIDE_")) {
+            return RootHide.handle(a, act);
         }
         switch (a[0]) {
             case "SNAPSHOT": {
@@ -137,6 +141,8 @@ public final class RootMain {
                 return drain();
             case "REBOOT":
                 return act.reboot();
+            case "SOFT_REBOOT":
+                return act.softReboot();
             case "REFRESH_INFO":
                 return Display.info();
             case "REFRESH_SET": // REFRESH_SET <fps>，0=交还系统

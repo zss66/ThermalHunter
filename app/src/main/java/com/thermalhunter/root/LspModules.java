@@ -3,12 +3,19 @@ package com.thermalhunter.root;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteStatement;
+
+import com.thermalhunter.core.RootHidePolicy;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 读写 LSPosed 的模块配置库 /data/adb/lspd/config/modules_config.db。
@@ -42,6 +49,34 @@ final class LspModules {
         String error;
         String dbPath;
         final List<Module> modules = new ArrayList<>();
+    }
+
+    static final class RemoveResult {
+        String error;
+        int removed;
+        final List<String> details = new ArrayList<>();
+    }
+
+    private static boolean isProtectedScope(String pkg) {
+        return "system".equals(pkg) || "android".equals(pkg) || "com.thermalhunter".equals(pkg);
+    }
+
+    /** Pure helper: finds protected target scopes in enabled modules and any third-party scopes on ThermalHunter itself. */
+    static List<String> findLeakedScopes(List<Module> modules, Set<String> targetPkgs) {
+        if (modules == null || modules.isEmpty()) return Collections.emptyList();
+        Set<String> leaked = new LinkedHashSet<>();
+        for (Module m : modules) {
+            if (m == null || m.pkg == null) continue;
+            boolean isSelf = "com.thermalhunter".equals(m.pkg);
+            if (!m.enabled && !isSelf) continue;
+            for (Scope s : m.scopes) {
+                if (s == null || s.pkg == null || s.pkg.isEmpty() || isProtectedScope(s.pkg)) continue;
+                if (isSelf || (targetPkgs != null && targetPkgs.contains(s.pkg))) {
+                    leaked.add(m.pkg + ":" + s.pkg);
+                }
+            }
+        }
+        return new ArrayList<>(leaked);
     }
 
     private static Result cache;
@@ -174,14 +209,149 @@ final class LspModules {
         } finally {
             if (db != null) db.close();
             // 保持 SELinux 上下文与原库一致（lspd 需要能读写）
-            if (ctx != null) {
-                for (String suf : new String[]{"", "-wal", "-shm", "-journal"}) {
-                    if (Sys.exists(path + suf)) Sys.exec("chcon", ctx, path + suf);
-                }
-            }
+            restoreContext(path, ctx);
             invalidate();
         }
         return null;
+    }
+
+    /**
+     * Remove target scopes from enabled LSPosed modules and (when requested) any third-party
+     * scopes from com.thermalhunter itself. Never removes system/android/com.thermalhunter.
+     */
+    static RemoveResult removeScopes(Set<String> targetPkgs, boolean cleanSelfThirdParty) {
+        RemoveResult res = new RemoveResult();
+        Set<String> safeTargets = new HashSet<>();
+        if (targetPkgs != null) {
+            for (String p : targetPkgs) {
+                if (p == null || p.isEmpty() || isProtectedScope(p)) continue;
+                if (RootHidePolicy.isSafePackageName(p)) safeTargets.add(p);
+            }
+        }
+        if (safeTargets.isEmpty() && !cleanSelfThirdParty) return res;
+
+        String path = dbPath();
+        if (path == null) {
+            res.error = T.k("r_lsp_db_missing");
+            return res;
+        }
+        String ctx = fileContext(path);
+        SQLiteDatabase db = null;
+        SQLiteStatement delStmt = null;
+        try {
+            db = SQLiteDatabase.openDatabase(path, null,
+                    SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+            Schema sc = schema(db);
+            if (sc.error != null) {
+                res.error = sc.error;
+                return res;
+            }
+            if (sc.scope == null || sc.sKey == null || sc.sApp == null) {
+                res.error = T.k("r_lsp_unsupported", describe(db));
+                return res;
+            }
+
+            Map<String, Module> byKey = new HashMap<>();
+            List<Module> modules = new ArrayList<>();
+            String mSql = "SELECT " + sc.mKey + ", " + sc.mPkg + ", "
+                    + (sc.mEnabled == null ? "1" : sc.mEnabled) + " FROM " + sc.modules;
+            try (Cursor c = db.rawQuery(mSql, null)) {
+                while (c.moveToNext()) {
+                    Module m = new Module();
+                    m.pkg = c.getString(1);
+                    m.enabled = c.getInt(2) != 0;
+                    byKey.put(c.getString(0), m);
+                    modules.add(m);
+                }
+            }
+            if (sc.state != null) {
+                Map<String, Boolean> user0 = new HashMap<>(), any = new HashMap<>();
+                String q = "SELECT " + sc.stPkg + ", " + (sc.stUser == null ? "0" : sc.stUser) + ", " + sc.stEnabled
+                        + " FROM " + sc.state;
+                try (Cursor c = db.rawQuery(q, null)) {
+                    while (c.moveToNext()) {
+                        String pkg = c.getString(0);
+                        boolean en = c.getInt(2) != 0;
+                        if (c.getInt(1) == 0) user0.put(pkg, en);
+                        any.put(pkg, en || Boolean.TRUE.equals(any.get(pkg)));
+                    }
+                }
+                for (Module m : modules) {
+                    Boolean v = user0.get(m.pkg);
+                    if (v == null) v = any.get(m.pkg);
+                    m.enabled = v != null && v;
+                }
+            }
+
+            List<Object[]> toDelete = new ArrayList<>();
+            Set<String> seenPairs = new LinkedHashSet<>();
+            String sSql = "SELECT " + sc.sKey + ", " + sc.sApp + " FROM " + sc.scope;
+            try (Cursor c = db.rawQuery(sSql, null)) {
+                while (c.moveToNext()) {
+                    String keyStr = c.getString(0);
+                    String appPkg = c.getString(1);
+                    if (keyStr == null || appPkg == null || appPkg.isEmpty() || isProtectedScope(appPkg)) {
+                        continue;
+                    }
+                    Module m = byKey.get(keyStr);
+                    if (m == null || m.pkg == null) continue;
+                    boolean isSelf = "com.thermalhunter".equals(m.pkg);
+                    boolean remove = (cleanSelfThirdParty && isSelf)
+                            || (m.enabled && safeTargets.contains(appPkg));
+                    if (!remove) continue;
+                    String pair = m.pkg + ":" + appPkg;
+                    if (!seenPairs.add(pair)) continue;
+                    boolean isInt = c.getType(0) == Cursor.FIELD_TYPE_INTEGER;
+                    Object keyVal = isInt ? Long.valueOf(c.getLong(0)) : keyStr;
+                    toDelete.add(new Object[]{keyVal, appPkg, pair});
+                }
+            }
+
+            if (!toDelete.isEmpty()) {
+                delStmt = db.compileStatement("DELETE FROM " + sc.scope
+                        + " WHERE " + sc.sKey + " = ? AND " + sc.sApp + " = ?");
+                db.beginTransaction();
+                try {
+                    for (Object[] row : toDelete) {
+                        delStmt.clearBindings();
+                        if (row[0] instanceof Long) {
+                            delStmt.bindLong(1, (Long) row[0]);
+                        } else {
+                            delStmt.bindString(1, (String) row[0]);
+                        }
+                        delStmt.bindString(2, (String) row[1]);
+                        int affected = delStmt.executeUpdateDelete();
+                        if (affected > 0) {
+                            res.removed += affected;
+                            res.details.add((String) row[2]);
+                        }
+                    }
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+            }
+
+            boolean isWal = false;
+            try (Cursor c = db.rawQuery("PRAGMA journal_mode", null)) {
+                if (c.moveToFirst() && "wal".equalsIgnoreCase(c.getString(0))) {
+                    isWal = true;
+                }
+            }
+            if (isWal) {
+                try (Cursor c = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                    c.moveToFirst();
+                }
+            }
+        } catch (Throwable e) {
+            res.error = T.k("r_lsp_write_failed", e);
+        } finally {
+            if (delStmt != null) delStmt.close();
+            if (db != null) db.close();
+            restoreContext(path, ctx);
+            invalidate();
+        }
+        return res;
     }
 
     /** 按实际表结构确定的表名/列名。 */
@@ -280,6 +450,13 @@ final class LspModules {
             }
         }
         return s;
+    }
+
+    private static void restoreContext(String path, String ctx) {
+        if (ctx == null) return;
+        for (String suf : new String[]{"", "-wal", "-shm", "-journal"}) {
+            if (Sys.exists(path + suf)) Sys.exec("chcon", ctx, path + suf);
+        }
     }
 
     private static String fileContext(String path) {

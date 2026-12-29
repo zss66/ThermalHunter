@@ -173,4 +173,9 @@ final class Actions {
         Object[] r = Sys.exec("reboot");
         return (int) r[0] == 0 ? ok(T.k("r_rebooting")) : fail(String.valueOf(r[1]));
     }
+
+    JSONObject softReboot() throws Exception {
+        Object[] r = Sys.exec("setprop", "ctl.restart", "zygote");
+        return (int) r[0] == 0 ? ok(T.k("r_soft_rebooting")) : fail(String.valueOf(r[1]));
+    }
 }
