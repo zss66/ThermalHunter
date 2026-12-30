@@ -366,7 +366,7 @@ final class RootHideUi {
             heroCard.addView(checkRow(c, sid), new LinearLayout.LayoutParams(-1, -2));
         }
         if (!okChecks.isEmpty()) {
-            heroCard.addView(cardDivider(0));
+            heroCard.addView(cardDivider(14));
             heroCard.addView(passedChecksFooter(okChecks, sid), new LinearLayout.LayoutParams(-1, -2));
         }
         content.addView(heroCard);
@@ -671,17 +671,18 @@ final class RootHideUi {
         LinearLayout wrap = u.col();
         LinearLayout head = u.row();
         head.setMinimumHeight(u.dp(44));
-        head.setPadding(u.dp(14), u.dp(10), u.dp(14), u.dp(10));
-        head.setBackgroundColor(u.sunken);
-        head.setForeground(rowRipple());
+        head.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
+        head.setBackground(rowRipple());
 
         head.addView(circleBadge("✓", u.good, 18), Ui.lp(u.dp(18), u.dp(18), 0, 0, u.dp(8), 0));
         head.addView(u.text(L.s(R.string.hide_passed_core, okChecks.size()), 13, u.dim, true), Ui.weight(1));
         TextView toggleLabel = u.text(L.s(R.string.hide_expand), 12, u.dim, false);
         head.addView(toggleLabel, Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
-        TextView chev = u.text("⌄", 15, u.dim, false);
-        chev.setGravity(Gravity.CENTER);
-        head.addView(chev, Ui.lp(u.dp(16), u.dp(18), u.dp(2), 0, 0, 0));
+        ImageView chev = new ImageView(activity);
+        chev.setImageResource(R.drawable.ic_back);
+        chev.setColorFilter(u.dim);
+        chev.setRotation(-90f);
+        head.addView(chev, Ui.lp(u.dp(15), u.dp(15), u.dp(2), 0, 0, 0));
         wrap.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout list = u.col();
@@ -696,7 +697,7 @@ final class RootHideUi {
             boolean show = list.getVisibility() != View.VISIBLE;
             list.setVisibility(show ? View.VISIBLE : View.GONE);
             toggleLabel.setText(L.s(show ? R.string.hide_collapse : R.string.hide_expand));
-            chev.setRotation(show ? 180f : 0f);
+            chev.setRotation(show ? 90f : -90f);
         });
         return wrap;
     }
@@ -908,7 +909,7 @@ final class RootHideUi {
         iv.setImageResource(iconRes);
         iv.setColorFilter(iconColor);
         top.addView(iv, Ui.lp(u.dp(19), u.dp(19), 0, 0, 0, 0));
-        top.addView(new View(activity), Ui.weight(1));
+        top.addView(new View(activity), new LinearLayout.LayoutParams(0, u.dp(1), 1f));
         top.addView(u.text("›", 17, u.dim, false));
         tile.addView(top, Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
 
@@ -951,7 +952,7 @@ final class RootHideUi {
         iv.setImageResource(iconRes);
         iv.setColorFilter(iconColor);
         top.addView(iv, Ui.lp(u.dp(19), u.dp(19), 0, 0, 0, 0));
-        top.addView(new View(activity), Ui.weight(1));
+        top.addView(new View(activity), new LinearLayout.LayoutParams(0, u.dp(1), 1f));
         Switch sw = new Switch(activity);
         sw.setChecked(checked);
         sw.setEnabled(enabled);
