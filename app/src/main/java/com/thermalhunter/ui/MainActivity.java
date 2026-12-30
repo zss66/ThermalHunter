@@ -1220,16 +1220,16 @@ public class MainActivity extends Activity implements Monitor.Listener {
     // ------------------------------------------------------------------ 详情与操作
 
     private void showDetail(Entity e) {
-        Sheet s = new Sheet(this, u);
+        Sheet s = new Sheet(this, u).groupedSurface();
         String name = u.label(e);
 
-        // 头部：头像 + 名称 + 类型 + 状态
+        // 固定顶栏：头像 + 名称 + 类型/包名 + 状态胶囊
         LinearLayout head = u.row();
-        FrameLayout av = u.avatar(52);
+        FrameLayout av = u.avatar(44);
         u.bindAvatar(av, e, name);
-        head.addView(av, Ui.lp(u.dp(52), u.dp(52), 0, 0, u.dp(14), 0));
+        head.addView(av, Ui.lp(u.dp(44), u.dp(44), 0, 0, u.dp(12), 0));
         LinearLayout tc = u.col();
-        TextView title = u.text(name, 19, u.fg, true);
+        TextView title = u.text(name, 17, u.fg, true);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         tc.addView(title);
@@ -1241,35 +1241,46 @@ public class MainActivity extends Activity implements Monitor.Listener {
         if (e.level != Analyzer.OK) chips.addView(u.chip(L.s(e.level == Analyzer.BAD ? R.string.level_bad : R.string.level_warn), u.levelColor(e.level)));
         if (!e.enabled) chips.addView(u.chip(L.s(R.string.tag_disabled), u.dim), Ui.lp(-2, -2, chips.getChildCount() > 0 ? u.dp(6) : 0, 0, 0, 0));
         if (e.isProtected) chips.addView(u.chip(L.s(R.string.chip_protected), u.accent), Ui.lp(-2, -2, chips.getChildCount() > 0 ? u.dp(6) : 0, 0, 0, 0));
-        if (chips.getChildCount() > 0) tc.addView(chips, Ui.lp(-2, -2, 0, u.dp(6), 0, 0));
+        if (chips.getChildCount() > 0) tc.addView(chips, Ui.lp(-2, -2, 0, u.dp(5), 0, 0));
         head.addView(tc, Ui.weight(1));
-        s.add(head, Ui.lp(-1, -2, 0, 0, 0, 0));
+        s.customHeader(head);
 
-        // 数据块
-        s.add(statGrid(stats(e)), Ui.lp(-1, -2, 0, u.dp(16), 0, 0));
+        // 指标卡片网格
+        s.add(statGrid(stats(e)), Ui.lp(-1, -2, 0, 0, 0, 0));
 
         if (!e.reasons.isEmpty() || !e.warnings.isEmpty()) {
             s.section(L.s(R.string.sec_diagnosis));
-            for (String r : e.reasons) s.add(u.note(r, u.bad));
-            for (String w : e.warnings) s.add(u.note(w, u.warn));
+            s.add(s.diagCard(e.reasons, e.warnings), Ui.lp(-1, -2, 0, 0, 0, 0));
         }
         if (!e.tags.isEmpty()) {
             s.section(L.s(R.string.sec_tags));
-            s.add(u.text(TextUtils.join(" · ", e.tags), 13, u.fg, false));
+            s.add(sheetTextCard(s, TextUtils.join(" · ", e.tags), u.fg), Ui.lp(-1, -2, 0, 0, 0, 0));
         }
         if (tab == 3 && e.wlTag != null && !e.wlTag.isEmpty()) {
             s.section(L.s(R.string.sec_wakelock));
-            s.add(u.text(e.wlTag, 13, u.fg, false));
+            s.add(sheetTextCard(s, e.wlTag, u.fg), Ui.lp(-1, -2, 0, 0, 0, 0));
         }
         if (e.type == Analyzer.KSU && e.raw != null) {
-            s.section(L.s(R.string.sec_module_info));
             String desc = e.raw.optString("desc");
-            if (!desc.isEmpty()) s.add(u.text(desc, 13, u.fg, false));
             List<String> scripts = new ArrayList<>();
             if (e.raw.optBoolean("service")) scripts.add("service.sh");
             if (e.raw.optBoolean("postfs")) scripts.add("post-fs-data.sh");
             if (e.raw.optBoolean("sysprop")) scripts.add("system.prop");
-            if (!scripts.isEmpty()) s.add(u.text(L.s(R.string.scripts_label, TextUtils.join(L.s(R.string.list_sep), scripts)), 13, u.dim, false));
+            if (!desc.isEmpty() || !scripts.isEmpty()) {
+                s.section(L.s(R.string.sec_module_info));
+                LinearLayout infoCard = s.card();
+                infoCard.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
+                if (!desc.isEmpty()) {
+                    TextView d = u.text(desc, 13, u.fg, false);
+                    d.setLineSpacing(u.dp(2), 1f);
+                    infoCard.addView(d);
+                }
+                if (!scripts.isEmpty()) {
+                    TextView sc = u.text(L.s(R.string.scripts_label, TextUtils.join(L.s(R.string.list_sep), scripts)), 12, u.dim, false);
+                    infoCard.addView(sc, Ui.lp(-1, -2, 0, desc.isEmpty() ? 0 : u.dp(6), 0, 0));
+                }
+                s.add(infoCard, Ui.lp(-1, -2, 0, 0, 0, 0));
+            }
         }
         if ((e.type == Analyzer.LSP || e.type == Analyzer.KSU) && e.measured != null) {
             JSONObject procs = e.measured.optJSONObject("procs");
@@ -1283,30 +1294,31 @@ public class MainActivity extends Activity implements Monitor.Listener {
                     } catch (Exception ignored) {
                     }
                 }
-                s.add(listBox(arr, 6, "cpu"));
+                s.add(listBox(s, arr, 6, "cpu"), Ui.lp(-1, -2, 0, 0, 0, 0));
             }
             JSONArray methods = e.measured.optJSONArray("methods");
             if (methods != null && methods.length() > 0) {
                 s.section(L.s(R.string.sec_top_methods));
-                s.add(listBox(methods, 5, "cpu"));
+                s.add(listBox(s, methods, 5, "cpu"), Ui.lp(-1, -2, 0, 0, 0, 0));
             }
         }
         if (e.type == Analyzer.LSP) {
-            s.add(u.note(L.s(e.measuredCpu >= 0 ? R.string.note_measured : R.string.note_no_measured), u.dim),
-                    Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+            TextView note = u.text(L.s(e.measuredCpu >= 0 ? R.string.note_measured : R.string.note_no_measured), 12, u.dim, false);
+            note.setLineSpacing(u.dp(2), 1f);
+            s.add(note, Ui.lp(-1, -2, u.dp(2), u.dp(10), u.dp(2), 0));
         }
         if (e.type == Analyzer.LSP && !e.scopes.isEmpty()) {
             s.section(L.s(R.string.sec_scope, e.scopes.size()));
             String sc = TextUtils.join(L.s(R.string.list_sep), e.scopes.subList(0, Math.min(40, e.scopes.size())));
-            s.add(u.text(e.scopes.size() > 40 ? sc + " …" : sc, 13, u.fg, false));
+            s.add(sheetTextCard(s, e.scopes.size() > 40 ? sc + " …" : sc, u.fg), Ui.lp(-1, -2, 0, 0, 0, 0));
         }
         if (!e.pids.isEmpty()) {
             s.section(L.s(R.string.sec_processes, e.pids.size()));
-            LinearLayout box = u.col();
-            box.setPadding(u.dp(12), u.dp(8), u.dp(12), u.dp(8));
-            box.setBackground(Ui.round(u.sunken, u.dp(14)));
+            LinearLayout box = s.card();
             for (int i = 0; i < e.pids.size() && i < 20; i++) {
+                if (i > 0) box.addView(s.divider(14));
                 LinearLayout r = u.row();
+                r.setPadding(u.dp(14), u.dp(9), u.dp(14), u.dp(9));
                 TextView pid = u.text(String.valueOf(e.pids.get(i)), 12, u.dim, false);
                 pid.setTypeface(Typeface.MONOSPACE);
                 r.addView(pid, Ui.lp(u.dp(56), -2, 0, 0, 0, 0));
@@ -1314,57 +1326,72 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 pn.setSingleLine(true);
                 pn.setEllipsize(TextUtils.TruncateAt.MIDDLE);
                 r.addView(pn, Ui.weight(1));
-                box.addView(r, Ui.lp(-1, -2, 0, i > 0 ? u.dp(4) : 0, 0, 0));
+                box.addView(r, new LinearLayout.LayoutParams(-1, -2));
             }
-            s.add(box);
+            s.add(box, Ui.lp(-1, -2, 0, 0, 0, 0));
         }
         if (e.isProtected) s.add(u.note(L.s(R.string.note_protected), u.accent),
-                Ui.lp(-1, -2, 0, u.dp(14), 0, 0));
+                Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
 
-        // 操作
+        // 紧凑操作栏（顶栏 × 已负责关闭，不再堆叠冗余「关闭」按钮）
         if (!e.isProtected && !e.isSelf) {
             switch (e.type) {
                 case Analyzer.APP:
-                    s.action(L.s(R.string.limits_title), Sheet.NORMAL, () -> showAppLimits(e.pkg, e.user, name));
-                    s.action(L.s(R.string.act_force_stop), Sheet.PRIMARY, () -> run("FORCESTOP " + e.pkg + " " + e.user));
-                    s.action(L.s(R.string.act_disable_app), Sheet.DANGER, () -> confirm(L.s(R.string.confirm_disable_title, name),
-                            L.s(R.string.disable_app_msg), L.s(R.string.act_disable),
-                            () -> run("APP_DISABLE " + e.pkg + " " + e.user)));
+                    s.actionRow(
+                            Sheet.Btn.of(L.s(R.string.limits_title), Sheet.NORMAL, () -> showAppLimits(e.pkg, e.user, name)),
+                            Sheet.Btn.of(L.s(R.string.act_force_stop), Sheet.PRIMARY, () -> run("FORCESTOP " + e.pkg + " " + e.user))
+                    );
+                    s.actionRow(
+                            Sheet.Btn.of(L.s(R.string.act_disable_app), Sheet.DANGER, () -> confirm(
+                                    L.s(R.string.confirm_disable_title, name),
+                                    L.s(R.string.disable_app_msg), L.s(R.string.act_disable),
+                                    () -> run("APP_DISABLE " + e.pkg + " " + e.user))),
+                            Sheet.Btn.of(L.s(R.string.act_reenable_app), Sheet.NORMAL, () -> run("APP_ENABLE " + e.pkg + " " + e.user))
+                    );
                     break;
                 case Analyzer.NATIVE:
-                    s.action(L.s(R.string.act_kill_proc), Sheet.DANGER, () -> runAll(killCmds(e)));
+                    s.actionRow(Sheet.Btn.of(L.s(R.string.act_kill_proc), Sheet.DANGER, () -> runAll(killCmds(e))));
                     break;
-                case Analyzer.KSU:
-                    if (!e.pids.isEmpty()) {
-                        s.action(L.s(R.string.act_kill_module_procs), Sheet.PRIMARY, () -> run("KSU_KILL " + e.ksuId));
-                    }
-                    if (e.enabled) {
-                        s.action(L.s(R.string.act_disable_module), Sheet.DANGER, () -> confirm(L.s(R.string.confirm_disable_ksu, e.title),
-                                L.s(R.string.disable_ksu_msg), L.s(R.string.act_disable),
-                                () -> run("KSU_DISABLE " + e.ksuId)));
-                    } else {
-                        s.action(L.s(R.string.act_reenable_module), Sheet.PRIMARY, () -> run("KSU_ENABLE " + e.ksuId));
-                    }
+                case Analyzer.KSU: {
+                    Sheet.Btn killBtn = e.pids.isEmpty() ? null
+                            : Sheet.Btn.of(L.s(R.string.act_kill_module_procs), Sheet.PRIMARY, () -> run("KSU_KILL " + e.ksuId));
+                    Sheet.Btn toggleBtn = e.enabled
+                            ? Sheet.Btn.of(L.s(R.string.act_disable_module), Sheet.DANGER, () -> confirm(
+                                    L.s(R.string.confirm_disable_ksu, e.title),
+                                    L.s(R.string.disable_ksu_msg), L.s(R.string.act_disable),
+                                    () -> run("KSU_DISABLE " + e.ksuId)))
+                            : Sheet.Btn.of(L.s(R.string.act_reenable_module), Sheet.PRIMARY, () -> run("KSU_ENABLE " + e.ksuId));
+                    if (killBtn != null) s.actionRow(killBtn, toggleBtn);
+                    else s.actionRow(toggleBtn);
                     break;
-                case Analyzer.LSP:
-                    if (e.enabled) {
-                        s.action(L.s(R.string.act_lsp_disable), Sheet.DANGER, () -> confirm(L.s(R.string.confirm_disable_lsp, name),
-                                L.s(R.string.disable_lsp_msg), L.s(R.string.act_disable),
-                                () -> run("LSP_DISABLE " + e.lspPkg)));
-                    } else {
-                        s.action(L.s(R.string.act_lsp_enable), Sheet.PRIMARY, () -> run("LSP_ENABLE " + e.lspPkg));
-                    }
-                    if (!e.pids.isEmpty()) {
-                        s.action(L.s(R.string.act_stop_module_app), Sheet.NORMAL, () -> run("FORCESTOP " + e.lspPkg + " 0"));
-                    }
+                }
+                case Analyzer.LSP: {
+                    Sheet.Btn toggleBtn = e.enabled
+                            ? Sheet.Btn.of(L.s(R.string.act_lsp_disable), Sheet.DANGER, () -> confirm(
+                                    L.s(R.string.confirm_disable_lsp, name),
+                                    L.s(R.string.disable_lsp_msg), L.s(R.string.act_disable),
+                                    () -> run("LSP_DISABLE " + e.lspPkg)))
+                            : Sheet.Btn.of(L.s(R.string.act_lsp_enable), Sheet.PRIMARY, () -> run("LSP_ENABLE " + e.lspPkg));
+                    Sheet.Btn stopBtn = e.pids.isEmpty() ? null
+                            : Sheet.Btn.of(L.s(R.string.act_stop_module_app), Sheet.NORMAL, () -> run("FORCESTOP " + e.lspPkg + " 0"));
+                    if (stopBtn != null) s.actionRow(toggleBtn, stopBtn);
+                    else s.actionRow(toggleBtn);
                     break;
+                }
             }
+        } else if (e.type == Analyzer.APP) {
+            s.actionRow(Sheet.Btn.of(L.s(R.string.act_reenable_app), Sheet.NORMAL, () -> run("APP_ENABLE " + e.pkg + " " + e.user)));
         }
-        if (e.type == Analyzer.APP) {
-            s.action(L.s(R.string.act_reenable_app), Sheet.NORMAL, () -> run("APP_ENABLE " + e.pkg + " " + e.user));
-        }
-        s.action(L.s(R.string.close), Sheet.NORMAL, null);
         s.show();
+    }
+
+    private LinearLayout sheetTextCard(Sheet s, String text, int color) {
+        LinearLayout c = s.card();
+        c.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
+        TextView t = u.text(text, 13, color, false);
+        t.setLineSpacing(u.dp(2), 1f);
+        c.addView(t);
+        return c;
     }
 
     /** 详情页的数据块：{标题, 数值, 颜色}。 */
@@ -1420,9 +1447,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
             if (i % 3 > 0) lp.leftMargin = u.dp(8);
             row.addView(u.tile((String) st[0], (String) st[1], (int) st[2]), lp);
         }
-        // 补齐最后一行，保持宽度一致
+        // 补齐最后一行，保持宽度一致（显式 1dp 高度避免占位 View 撑高整行）
         while (row != null && row.getChildCount() < 3) {
-            LinearLayout.LayoutParams lp = Ui.weight(1);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, u.dp(1), 1f);
             lp.leftMargin = u.dp(8);
             row.addView(new View(this), lp);
         }
@@ -1440,8 +1467,10 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
     void confirm(String title, String msg, String okLabel, Runnable ok) {
         new Sheet(this, u).title(title, msg)
-                .action(okLabel, Sheet.DANGER_FILLED, ok)
-                .action(L.s(R.string.cancel), Sheet.NORMAL, null)
+                .actionRow(
+                        Sheet.Btn.of(L.s(R.string.cancel), Sheet.NORMAL, null),
+                        Sheet.Btn.of(okLabel, Sheet.DANGER_FILLED, ok)
+                )
                 .show();
     }
 
@@ -1450,9 +1479,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
         mon.call(command + "query", result -> {
             if (isFinishing() || isDestroyed()) return;
             if (!result.optBoolean("ok")) {
-                new Sheet(this, u).title(L.s(R.string.limits_title), name)
-                        .add(u.note(result.optString("error"), u.bad))
-                        .action(L.s(R.string.close), Sheet.NORMAL, null).show();
+                new Sheet(this, u).groupedSurface().title(L.s(R.string.limits_title), name)
+                        .add(u.note(result.optString("error"), u.bad), Ui.lp(-1, -2, 0, 0, 0, 0))
+                        .show();
                 return;
             }
             String mode = result.optString("background");
@@ -1461,27 +1490,64 @@ public class MainActivity extends Activity implements Monitor.Listener {
             boolean canControlNetwork = !"unknown".equals(network);
             boolean networkBlocked = "blocked".equals(network);
             boolean networkPartial = "partial".equals(network);
-            Sheet sheet = new Sheet(this, u).title(L.s(R.string.limits_title), name + " · " + pkg);
-            sheet.add(u.note(L.s(backgroundBlocked ? R.string.limits_bg_blocked : R.string.limits_bg_allowed), u.dim));
+            Sheet sheet = new Sheet(this, u).groupedSurface().title(L.s(R.string.limits_title), name + " · " + pkg);
+
+            LinearLayout statusCard = sheet.card();
+            statusCard.addView(limitStatusRow(
+                    L.s(backgroundBlocked ? R.string.limits_bg_blocked : R.string.limits_bg_allowed),
+                    backgroundBlocked ? u.warn : u.good), new LinearLayout.LayoutParams(-1, -2));
+            statusCard.addView(sheet.divider(14));
             int networkMessage = networkPartial ? R.string.limits_net_partial
                     : networkBlocked ? R.string.limits_net_blocked : canControlNetwork ? R.string.limits_net_allowed
                     : result.optBoolean("root") ? R.string.r_limits_firewall_unavailable : R.string.r_limits_need_root;
-            sheet.add(u.note(L.s(networkMessage), u.dim), Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
-            sheet.add(u.note(L.s(R.string.limits_note), u.dim), Ui.lp(-1, -2, 0, u.dp(8), 0, 0));
-            sheet.action(L.s(backgroundBlocked ? R.string.limits_bg_restore : R.string.limits_bg_block),
-                    Sheet.NORMAL, () -> applyAppLimit(command, backgroundBlocked ? "background_default" : "background_block",
-                            pkg, user, name));
-            if (canControlNetwork && !networkBlocked) {
-                sheet.action(L.s(R.string.limits_net_block), Sheet.DANGER, () -> confirm(
-                        L.s(R.string.limits_net_block), L.s(R.string.limits_net_confirm, name),
-                        L.s(R.string.limits_net_block), () -> applyAppLimit(command, "network_block", pkg, user, name)));
+            int netColor = networkBlocked ? u.bad : networkPartial ? u.warn : canControlNetwork ? u.good : u.dim;
+            statusCard.addView(limitStatusRow(L.s(networkMessage), netColor), new LinearLayout.LayoutParams(-1, -2));
+            sheet.add(statusCard, Ui.lp(-1, -2, 0, 0, 0, 0));
+
+            TextView foot = u.text(L.s(R.string.limits_note), 12, u.dim, false);
+            foot.setLineSpacing(u.dp(2), 1f);
+            sheet.add(foot, Ui.lp(-1, -2, u.dp(2), u.dp(10), u.dp(2), 0));
+
+            Sheet.Btn bgBtn = Sheet.Btn.of(
+                    L.s(backgroundBlocked ? R.string.limits_bg_restore : R.string.limits_bg_block),
+                    Sheet.NORMAL,
+                    () -> applyAppLimit(command, backgroundBlocked ? "background_default" : "background_block", pkg, user, name));
+            Sheet.Btn netBlockBtn = (canControlNetwork && !networkBlocked)
+                    ? Sheet.Btn.of(L.s(R.string.limits_net_block), Sheet.DANGER, () -> confirm(
+                            L.s(R.string.limits_net_block), L.s(R.string.limits_net_confirm, name),
+                            L.s(R.string.limits_net_block), () -> applyAppLimit(command, "network_block", pkg, user, name)))
+                    : null;
+            Sheet.Btn netRestoreBtn = (networkBlocked || networkPartial)
+                    ? Sheet.Btn.of(L.s(R.string.limits_net_restore), Sheet.PRIMARY,
+                            () -> applyAppLimit(command, "network_allow", pkg, user, name))
+                    : null;
+            if (netBlockBtn != null && netRestoreBtn != null) {
+                sheet.actionRow(bgBtn, netRestoreBtn);
+                sheet.actionRow(netBlockBtn);
+            } else if (netBlockBtn != null) {
+                sheet.actionRow(bgBtn, netBlockBtn);
+            } else if (netRestoreBtn != null) {
+                sheet.actionRow(bgBtn, netRestoreBtn);
+            } else {
+                sheet.actionRow(bgBtn);
             }
-            if (networkBlocked || networkPartial) {
-                sheet.action(L.s(R.string.limits_net_restore), Sheet.NORMAL,
-                        () -> applyAppLimit(command, "network_allow", pkg, user, name));
-            }
-            sheet.action(L.s(R.string.close), Sheet.NORMAL, null).show();
+            sheet.show();
         });
+    }
+
+    private View limitStatusRow(String text, int dotColor) {
+        LinearLayout row = u.row();
+        row.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(dotColor);
+        dot.setBackground(d);
+        row.addView(dot, Ui.lp(u.dp(8), u.dp(8), 0, 0, u.dp(10), 0));
+        TextView tv = u.text(text, 13, u.fg, false);
+        tv.setLineSpacing(u.dp(1.5f), 1f);
+        row.addView(tv, Ui.weight(1));
+        return row;
     }
 
     private void applyAppLimit(String command, String action, String pkg, int user, String name) {
@@ -1491,9 +1557,9 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 if (page == PAGE_TOOLS) refreshToolDescs();
                 showAppLimits(pkg, user, name);
             } else {
-                new Sheet(this, u).title(L.s(R.string.limits_title), name)
-                        .add(u.note(result.optString("error"), u.bad))
-                        .action(L.s(R.string.ok), Sheet.PRIMARY, () -> showAppLimits(pkg, user, name)).show();
+                new Sheet(this, u).groupedSurface().title(L.s(R.string.limits_title), name)
+                        .add(u.note(result.optString("error"), u.bad), Ui.lp(-1, -2, 0, 0, 0, 0))
+                        .actionRow(Sheet.Btn.of(L.s(R.string.ok), Sheet.PRIMARY, () -> showAppLimits(pkg, user, name))).show();
             }
         });
     }
@@ -1514,17 +1580,19 @@ public class MainActivity extends Activity implements Monitor.Listener {
             }
             int okN = 0;
             for (String m : msgs) if (m.startsWith("✓")) okN++;
-            Sheet s = new Sheet(this, u).title(L.s(R.string.result_title), L.s(R.string.result_sub, okN, msgs.size() - okN));
-            LinearLayout box = u.col();
-            box.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
-            box.setBackground(Ui.round(u.sunken, u.dp(14)));
+            Sheet s = new Sheet(this, u).groupedSurface()
+                    .title(L.s(R.string.result_title), L.s(R.string.result_sub, okN, msgs.size() - okN));
+            LinearLayout box = s.card();
             for (int i = 0; i < msgs.size(); i++) {
+                if (i > 0) box.addView(s.divider(14));
                 String m = msgs.get(i);
                 TextView t = u.text(m, 13, m.startsWith("✓") ? u.good : u.bad, false);
-                box.addView(t, Ui.lp(-1, -2, 0, i > 0 ? u.dp(6) : 0, 0, 0));
+                t.setLineSpacing(u.dp(2), 1f);
+                t.setPadding(u.dp(14), u.dp(10), u.dp(14), u.dp(10));
+                box.addView(t, new LinearLayout.LayoutParams(-1, -2));
             }
-            s.add(box, Ui.lp(-1, -2, 0, u.dp(14), 0, 0));
-            s.action(L.s(R.string.ok), Sheet.PRIMARY, null).show();
+            s.add(box, Ui.lp(-1, -2, 0, 0, 0, 0));
+            s.actionRow(Sheet.Btn.of(L.s(R.string.ok), Sheet.PRIMARY, null)).show();
         });
     }
 
@@ -1545,22 +1613,22 @@ public class MainActivity extends Activity implements Monitor.Listener {
         return L.s(R.string.prof_sampling, TextUtils.join(L.s(R.string.list_sep), names), when, p.optInt("period", 30));
     }
 
-    /** {name, valueKey} 列表，数值显示为百分比。 */
-    private View listBox(JSONArray arr, int max, String valueKey) {
-        LinearLayout box = u.col();
-        box.setPadding(u.dp(12), u.dp(8), u.dp(12), u.dp(8));
-        box.setBackground(Ui.round(u.sunken, u.dp(14)));
+    /** {name, valueKey} 列表卡片，数值显示为百分比。 */
+    private View listBox(Sheet s, JSONArray arr, int max, String valueKey) {
+        LinearLayout box = s.card();
         for (int i = 0; i < arr.length() && i < max; i++) {
+            if (i > 0) box.addView(s.divider(14));
             JSONObject o = arr.optJSONObject(i);
             LinearLayout r = u.row();
+            r.setPadding(u.dp(14), u.dp(9), u.dp(14), u.dp(9));
             TextView n = u.text(o.optString("name"), 12, u.fg, false);
             n.setSingleLine(true);
             n.setEllipsize(TextUtils.TruncateAt.START);
             r.addView(n, Ui.weight(1));
-            TextView v = u.text(Analyzer.fmt(o.optDouble(valueKey)) + "%", 12, u.dim, false);
+            TextView v = u.text(Analyzer.fmt(o.optDouble(valueKey)) + "%", 12, u.dim, true);
             v.setFontFeatureSettings("tnum");
             r.addView(v, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
-            box.addView(r, Ui.lp(-1, -2, 0, i > 0 ? u.dp(5) : 0, 0, 0));
+            box.addView(r, new LinearLayout.LayoutParams(-1, -2));
         }
         return box;
     }
@@ -1577,9 +1645,13 @@ public class MainActivity extends Activity implements Monitor.Listener {
             snack(L.s(R.string.clean_nothing), true);
             return;
         }
+        String sub = L.s(shell ? R.string.clean_sub_shell : R.string.clean_sub);
+        Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.clean_title, targets.size()), sub);
         List<String> cmds = new ArrayList<>();
-        LinearLayout box = u.col();
-        for (Entity e : targets) {
+        LinearLayout box = s.card();
+        for (int i = 0; i < targets.size(); i++) {
+            Entity e = targets.get(i);
+            if (i > 0) box.addView(s.divider(60));
             String act;
             int actColor;
             switch (e.type) {
@@ -1610,8 +1682,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
             }
             String name = u.label(e);
             LinearLayout r = u.row();
-            r.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
-            r.setBackground(Ui.round(u.sunken, u.dp(14)));
+            r.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
             FrameLayout av = u.avatar(36);
             u.bindAvatar(av, e, name);
             r.addView(av, Ui.lp(u.dp(36), u.dp(36), 0, 0, u.dp(10), 0));
@@ -1624,16 +1695,19 @@ public class MainActivity extends Activity implements Monitor.Listener {
             TextView w = u.text(why, 12, u.dim, false);
             w.setSingleLine(true);
             w.setEllipsize(TextUtils.TruncateAt.END);
-            c.addView(w);
+            c.addView(w, Ui.lp(-1, -2, 0, u.dp(1), 0, 0));
             r.addView(c, Ui.weight(1));
             r.addView(u.chip(act, actColor), Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
-            box.addView(r, Ui.lp(-1, -2, 0, box.getChildCount() > 0 ? u.dp(8) : 0, 0, 0));
+            box.addView(r, new LinearLayout.LayoutParams(-1, -2));
         }
-        String sub = L.s(shell ? R.string.clean_sub_shell : R.string.clean_sub);
-        Sheet s = new Sheet(this, u).title(L.s(R.string.clean_title, targets.size()), sub);
-        s.add(box, Ui.lp(-1, -2, 0, u.dp(14), 0, 0));
-        if (!cmds.isEmpty()) s.action(L.s(R.string.clean_now), Sheet.DANGER_FILLED, () -> runAll(cmds));
-        s.action(L.s(R.string.cancel), Sheet.NORMAL, null).show();
+        s.add(box, Ui.lp(-1, -2, 0, 0, 0, 0));
+        if (!cmds.isEmpty()) {
+            s.actionRow(
+                    Sheet.Btn.of(L.s(R.string.cancel), Sheet.NORMAL, null),
+                    Sheet.Btn.of(L.s(R.string.clean_now), Sheet.DANGER_FILLED, () -> runAll(cmds))
+            );
+        }
+        s.show();
     }
 
     // ------------------------------------------------------------------ 设置
@@ -1778,29 +1852,23 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
     private void openWorkModeSheet() {
         String cur = prefs.getString("work_mode", "auto");
-        Sheet s = new Sheet(this, u).title(L.s(R.string.set_work_mode), connText());
-        LinearLayout group = u.col();
-        group.setBackground(Ui.round(u.sunken, u.dp(14)));
-        group.setClipToOutline(true);
+        Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.set_work_mode), connText());
+        LinearLayout group = s.card();
         for (int i = 0; i < Monitor.MODES.length; i++) {
             final int idx = i;
             final String mode = Monitor.MODES[i];
             boolean sel = mode.equals(cur);
-            if (i > 0) {
-                View div = new View(this);
-                div.setBackgroundColor(u.stroke);
-                group.addView(div, Ui.lp(-1, u.dp(1), u.dp(46), 0, u.dp(14), 0));
-            }
+            if (i > 0) group.addView(s.divider(46));
             LinearLayout r = u.row();
             r.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
-            r.setBackground(rippleMask(0));
+            r.setBackground(s.rowRipple());
             View ind = new View(this);
             ind.setBackground(radio(sel));
             r.addView(ind, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
             LinearLayout c = u.col();
             c.addView(u.text(L.s(MODE_NAMES[i]), 15, sel ? u.accent : u.fg, true));
             TextView d = u.text(L.s(MODE_DESCS[i]), 12, u.dim, false);
-            d.setLineSpacing(u.dp(1), 1f);
+            d.setLineSpacing(u.dp(1.5f), 1f);
             c.addView(d, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
             r.addView(c, Ui.weight(1));
             r.setOnClickListener(v -> {
@@ -1813,8 +1881,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
             });
             group.addView(r, new LinearLayout.LayoutParams(-1, -2));
         }
-        s.add(group, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
-        s.action(L.s(R.string.cancel), Sheet.NORMAL, null).show();
+        s.add(group, Ui.lp(-1, -2, 0, 0, 0, 0));
+        s.show();
     }
 
     /** 重建设置页内容（每次进入设置页时调用）。 */
@@ -1911,15 +1979,17 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 } else {
                     new Sheet(this, u).title(L.s(R.string.update_available, release.version),
                                     L.s(R.string.update_installed, installed))
-                            .action(L.s(release.hasApk() ? R.string.update_download : R.string.update_view_release),
-                                    Sheet.PRIMARY, () -> {
-                                        try {
-                                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.download)));
-                                        } catch (android.content.ActivityNotFoundException e) {
-                                            snack(L.s(R.string.update_no_browser), false);
-                                        }
-                                    })
-                            .action(L.s(R.string.cancel), Sheet.NORMAL, null).show();
+                            .actionRow(
+                                    Sheet.Btn.of(L.s(R.string.cancel), Sheet.NORMAL, null),
+                                    Sheet.Btn.of(L.s(release.hasApk() ? R.string.update_download : R.string.update_view_release),
+                                            Sheet.PRIMARY, () -> {
+                                                try {
+                                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.download)));
+                                                } catch (android.content.ActivityNotFoundException e) {
+                                                    snack(L.s(R.string.update_no_browser), false);
+                                                }
+                                            })
+                            ).show();
                 }
             });
         }, "release-check").start();
@@ -1934,13 +2004,28 @@ public class MainActivity extends Activity implements Monitor.Listener {
 
     private void openLanguageSheet() {
         String cur = L.tag(this);
-        Sheet s = new Sheet(this, u).title(L.s(R.string.set_language), null);
-        for (String tag : L.TAGS) {
+        Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.set_language), null);
+        LinearLayout group = s.card();
+        for (int i = 0; i < L.TAGS.length; i++) {
+            final String tag = L.TAGS[i];
             boolean sel = tag.equals(cur);
-            s.action(sel ? "✓  " + languageName(tag) : languageName(tag), sel ? Sheet.PRIMARY : Sheet.NORMAL,
-                    () -> applyLanguage(tag));
+            if (i > 0) group.addView(s.divider(46));
+            LinearLayout r = u.row();
+            r.setMinimumHeight(u.dp(48));
+            r.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
+            r.setBackground(s.rowRipple());
+            View ind = new View(this);
+            ind.setBackground(radio(sel));
+            r.addView(ind, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
+            r.addView(u.text(languageName(tag), 15, sel ? u.accent : u.fg, sel), Ui.weight(1));
+            r.setOnClickListener(v -> {
+                s.dismiss();
+                applyLanguage(tag);
+            });
+            group.addView(r, new LinearLayout.LayoutParams(-1, -2));
         }
-        s.action(L.s(R.string.cancel), Sheet.NORMAL, null).show();
+        s.add(group, Ui.lp(-1, -2, 0, 0, 0, 0));
+        s.show();
     }
 
     /** 保存语言并重建界面；悬浮窗开着的话重启一下，让它也换成新语言。 */
@@ -2005,17 +2090,48 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 return;
             }
             int max = rates.optInt(rates.length() - 1);
+            int lockedFps = prefs.getInt("lock_fps", 0);
             StringBuilder rs = new StringBuilder();
             for (int i = 0; i < rates.length(); i++) rs.append(i > 0 ? "/" : "").append(rates.optInt(i));
-            Sheet s = new Sheet(this, u).title(L.s(R.string.refresh_title),
+            Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.refresh_title),
                     L.s(R.string.refresh_sheet_sub, rs.toString(), r.optInt("current", -1)));
+            LinearLayout group = s.card();
+            int rowCount = 0;
             for (int i = rates.length() - 1; i >= 0; i--) {
                 int fps = rates.optInt(i);
-                s.action(L.s(fps == max ? R.string.refresh_lock_max : R.string.refresh_lock, fps),
-                        fps == max ? Sheet.PRIMARY : Sheet.NORMAL, () -> applyRefresh(fps));
+                boolean sel = lockedFps == fps;
+                if (rowCount++ > 0) group.addView(s.divider(46));
+                LinearLayout row = u.row();
+                row.setMinimumHeight(u.dp(48));
+                row.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
+                row.setBackground(s.rowRipple());
+                View ind = new View(this);
+                ind.setBackground(radio(sel));
+                row.addView(ind, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
+                row.addView(u.text(L.s(fps == max ? R.string.refresh_lock_max : R.string.refresh_lock, fps),
+                        15, sel ? u.accent : u.fg, sel || fps == max), Ui.weight(1));
+                row.setOnClickListener(v -> {
+                    s.dismiss();
+                    applyRefresh(fps);
+                });
+                group.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
-            s.action(L.s(R.string.refresh_release), Sheet.NORMAL, () -> applyRefresh(0));
-            s.action(L.s(R.string.cancel), Sheet.NORMAL, null);
+            group.addView(s.divider(46));
+            boolean autoSel = lockedFps <= 0;
+            LinearLayout autoRow = u.row();
+            autoRow.setMinimumHeight(u.dp(48));
+            autoRow.setPadding(u.dp(14), u.dp(12), u.dp(14), u.dp(12));
+            autoRow.setBackground(s.rowRipple());
+            View autoInd = new View(this);
+            autoInd.setBackground(radio(autoSel));
+            autoRow.addView(autoInd, Ui.lp(u.dp(20), u.dp(20), 0, 0, u.dp(12), 0));
+            autoRow.addView(u.text(L.s(R.string.refresh_release), 15, autoSel ? u.accent : u.fg, autoSel), Ui.weight(1));
+            autoRow.setOnClickListener(v -> {
+                s.dismiss();
+                applyRefresh(0);
+            });
+            group.addView(autoRow, new LinearLayout.LayoutParams(-1, -2));
+            s.add(group, Ui.lp(-1, -2, 0, 0, 0, 0));
             s.show();
         });
     }
@@ -2040,25 +2156,30 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 updateCompatTool(false, null);
                 return;
             }
-            Sheet s = new Sheet(this, u).title(L.s(R.string.compat_title),
+            Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.compat_title),
                     L.s(st.active ? R.string.compat_cur_on : R.string.compat_cur_off));
-            s.add(u.note(L.s(R.string.compat_explain), u.dim));
             if (!st.active && st.residueExists) {
-                s.add(u.note(L.s(R.string.compat_residue_warn), u.warn));
+                s.add(s.diagCard(null, java.util.Collections.singletonList(L.s(R.string.compat_residue_warn))),
+                        Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
             }
+            s.add(sheetTextCard(s, L.s(R.string.compat_explain), u.dim), Ui.lp(-1, -2, 0, 0, 0, 0));
             if (st.active) {
-                s.action(L.s(R.string.compat_disable), Sheet.DANGER, () -> runCompat(false));
-                s.action(L.s(R.string.done), Sheet.NORMAL, null);
+                s.actionRow(Sheet.Btn.of(L.s(R.string.compat_disable), Sheet.DANGER, () -> runCompat(false)));
+            } else if (st.residueExists) {
+                s.actionRow(
+                        Sheet.Btn.of(L.s(R.string.compat_clean_residue), Sheet.PRIMARY, () -> runCompat(false)),
+                        Sheet.Btn.of(L.s(R.string.compat_enable), Sheet.DANGER, () ->
+                                confirm(L.s(R.string.compat_enable_warn_title),
+                                        L.s(R.string.compat_enable_warn_msg),
+                                        L.s(R.string.compat_enable_confirm),
+                                        () -> runCompat(true)))
+                );
             } else {
-                if (st.residueExists) {
-                    s.action(L.s(R.string.compat_clean_residue), Sheet.PRIMARY, () -> runCompat(false));
-                }
-                s.action(L.s(R.string.compat_enable), Sheet.DANGER, () ->
+                s.actionRow(Sheet.Btn.of(L.s(R.string.compat_enable), Sheet.DANGER, () ->
                         confirm(L.s(R.string.compat_enable_warn_title),
                                 L.s(R.string.compat_enable_warn_msg),
                                 L.s(R.string.compat_enable_confirm),
-                                () -> runCompat(true)));
-                s.action(L.s(R.string.cancel), Sheet.NORMAL, null);
+                                () -> runCompat(true))));
             }
             s.show();
         });
@@ -2149,7 +2270,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private void showThermalSheet() {
         Analyzer.Result r = result;
         if (r == null) return;
-        Sheet s = new Sheet(this, u).title(L.s(R.string.sec_thermal_zones, r.thermalZones.size()),
+        Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.sec_thermal_zones, r.thermalZones.size()),
                 L.s(R.string.thermal_sheet_sub));
         if (r.peakTemp > -999) {
             String peakMsg;
@@ -2160,28 +2281,30 @@ public class MainActivity extends Activity implements Monitor.Listener {
             } else {
                 peakMsg = L.s(R.string.thermal_session_peak_simple, Analyzer.fmt(r.peakTemp));
             }
-            s.add(u.note(peakMsg, u.heatColor(r.peakTemp)), Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+            LinearLayout peakCard = s.card();
+            peakCard.addView(limitStatusRow(peakMsg, u.heatColor(r.peakTemp)), new LinearLayout.LayoutParams(-1, -2));
+            s.add(peakCard, Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
         }
         if (!r.thermalZones.isEmpty()) {
-            LinearLayout box = u.col();
-            box.setPadding(u.dp(12), u.dp(8), u.dp(12), u.dp(8));
-            box.setBackground(Ui.round(u.sunken, u.dp(14)));
+            LinearLayout box = s.card();
             int limit = Math.min(25, r.thermalZones.size());
             for (int i = 0; i < limit; i++) {
+                if (i > 0) box.addView(s.divider(14));
                 Analyzer.ThermalZone z = r.thermalZones.get(i);
                 LinearLayout row = u.row();
-                TextView name = u.text(z.type, 12, u.fg, false);
+                row.setPadding(u.dp(14), u.dp(9), u.dp(14), u.dp(9));
+                TextView name = u.text(z.type, 13, u.fg, false);
                 name.setSingleLine(true);
                 name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
                 row.addView(name, Ui.weight(1));
-                TextView val = u.text(Analyzer.fmt(z.temp) + "°C", 12, u.heatColor(z.temp), true);
+                TextView val = u.text(Analyzer.fmt(z.temp) + "°C", 13, u.heatColor(z.temp), true);
                 val.setFontFeatureSettings("tnum");
                 row.addView(val, Ui.lp(-2, -2, u.dp(8), 0, 0, 0));
-                box.addView(row, Ui.lp(-1, -2, 0, i > 0 ? u.dp(6) : 0, 0, 0));
+                box.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
-            s.add(box, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
+            s.add(box, Ui.lp(-1, -2, 0, 0, 0, 0));
         }
-        s.action(L.s(R.string.close), Sheet.NORMAL, null).show();
+        s.show();
     }
 
     /** 应用限制总览：先展示当前已生效的后台/联网限制列表，便于回看与解除，再提供选择其他应用入口。 */
@@ -2195,11 +2318,13 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 openAppLimitsPicker();
                 return;
             }
-            Sheet s = new Sheet(this, u).title(L.s(R.string.limits_title), L.s(R.string.limits_active_sec, n));
-            LinearLayout box = u.col();
+            Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.limits_title), L.s(R.string.limits_active_sec, n));
+            LinearLayout box = s.card();
+            int added = 0;
             for (int i = 0; i < n; i++) {
                 JSONObject it = items.optJSONObject(i);
                 if (it == null) continue;
+                if (added++ > 0) box.addView(s.divider(60));
                 String pkg = it.optString("pkg");
                 int user = it.optInt("user", 0);
                 boolean bg = it.optBoolean("bgBlocked");
@@ -2210,8 +2335,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 final String finalLabel = label;
 
                 LinearLayout row = u.row();
-                row.setPadding(u.dp(12), u.dp(10), u.dp(12), u.dp(10));
-                row.setBackground(u.ripple(Ui.round(u.sunken, u.dp(14))));
+                row.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
+                row.setBackground(s.rowRipple());
                 FrameLayout av = u.avatar(36);
                 u.bindAvatar(av, (android.graphics.drawable.Drawable) info[1], label, 0xFF10B981);
                 row.addView(av, Ui.lp(u.dp(36), u.dp(36), 0, 0, u.dp(10), 0));
@@ -2223,7 +2348,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 TextView pv = u.text(pkg, 11, u.dim, false);
                 pv.setSingleLine(true);
                 pv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-                tc.addView(pv);
+                tc.addView(pv, Ui.lp(-1, -2, 0, u.dp(1), 0, 0));
                 row.addView(tc, Ui.weight(1));
                 if (bg) {
                     row.addView(u.chip(L.s(R.string.limits_active_bg), u.warn), Ui.lp(-2, -2, u.dp(6), 0, 0, 0));
@@ -2237,11 +2362,10 @@ public class MainActivity extends Activity implements Monitor.Listener {
                     s.dismiss();
                     showAppLimits(pkg, user, finalLabel);
                 });
-                box.addView(row, Ui.lp(-1, -2, 0, i > 0 ? u.dp(8) : 0, 0, 0));
+                box.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
-            s.add(box, Ui.lp(-1, -2, 0, u.dp(12), 0, 0));
-            s.action(L.s(R.string.limits_pick_other), Sheet.PRIMARY, this::openAppLimitsPicker);
-            s.action(L.s(R.string.close), Sheet.NORMAL, null).show();
+            s.add(box, Ui.lp(-1, -2, 0, 0, 0, 0));
+            s.actionRow(Sheet.Btn.of(L.s(R.string.limits_pick_other), Sheet.PRIMARY, this::openAppLimitsPicker)).show();
         });
     }
 

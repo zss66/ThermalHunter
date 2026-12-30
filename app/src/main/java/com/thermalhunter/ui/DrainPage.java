@@ -510,16 +510,18 @@ final class DrainPage {
     }
 
     private void showDetail(JSONObject o, String name, double total) {
-        Sheet s = new Sheet(a, u);
+        Sheet s = new Sheet(a, u).groupedSurface();
         int uid = o.optInt("uid");
         JSONArray pk = o.optJSONArray("pkgs");
+        int level = o.optInt("level");
 
+        // 固定顶栏：应用头像 + 名称 + uid/包名 + 级别胶囊
         LinearLayout head = u.row();
-        FrameLayout av = u.avatar(52);
+        FrameLayout av = u.avatar(44);
         u.bindAvatar(av, icon(o), name, uid % 100000 < 10000 ? 0xFF0EA5E9 : 0xFF10B981);
-        head.addView(av, Ui.lp(u.dp(52), u.dp(52), 0, 0, u.dp(14), 0));
+        head.addView(av, Ui.lp(u.dp(44), u.dp(44), 0, 0, u.dp(12), 0));
         LinearLayout tc = u.col();
-        TextView title = u.text(name, 19, u.fg, true);
+        TextView title = u.text(name, 17, u.fg, true);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         tc.addView(title);
@@ -528,11 +530,17 @@ final class DrainPage {
         st.setSingleLine(true);
         st.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         tc.addView(st, Ui.lp(-1, -2, 0, u.dp(2), 0, 0));
+        if (level == DrainStats.BAD || level == DrainStats.WARN) {
+            TextView badge = u.chip(
+                    L.s(level == DrainStats.BAD ? R.string.level_bad : R.string.level_warn),
+                    level == DrainStats.BAD ? u.bad : u.warn);
+            tc.addView(badge, Ui.lp(-2, -2, 0, u.dp(5), 0, 0));
+        }
         head.addView(tc, Ui.weight(1));
-        s.add(head, Ui.lp(-1, -2, 0, 0, 0, 0));
+        s.customHeader(head);
 
         double mah = o.optDouble("mah", 0);
-        int lc = o.optInt("level") == DrainStats.BAD ? u.bad : o.optInt("level") == DrainStats.WARN ? u.warn : u.fg;
+        int lc = level == DrainStats.BAD ? u.bad : level == DrainStats.WARN ? u.warn : u.fg;
         List<Object[]> stats = new ArrayList<>();
         if (total > 0) {
             stats.add(new Object[]{L.s(R.string.st_est_drain), String.format(Locale.US, "%.1f mAh", mah), lc});
@@ -545,41 +553,59 @@ final class DrainPage {
         stats.add(new Object[]{L.s(R.string.st_cpu_time), DrainStats.dur(o.optLong("cpuMs")), u.fg});
         stats.add(new Object[]{L.s(R.string.comp_location), o.optLong("gpsMs") > 0 ? DrainStats.dur(o.optLong("gpsMs")) : "--", u.fg});
         stats.add(new Object[]{L.s(R.string.st_bg_run), DrainStats.dur(o.optLong("bgMs") + o.optLong("fgsMs")), u.fg});
-        s.add(a.statGrid(stats), Ui.lp(-1, -2, 0, u.dp(16), 0, 0));
+        s.add(a.statGrid(stats), Ui.lp(-1, -2, 0, 0, 0, 0));
 
         JSONArray r = o.optJSONArray("reasons"), w = o.optJSONArray("warnings");
-        if ((r != null && r.length() > 0) || (w != null && w.length() > 0)) {
+        List<String> badList = new ArrayList<>(), warnList = new ArrayList<>();
+        for (int i = 0; r != null && i < r.length(); i++) badList.add(r.optString(i));
+        for (int i = 0; w != null && i < w.length(); i++) warnList.add(w.optString(i));
+        if (!badList.isEmpty() || !warnList.isEmpty()) {
             s.section(L.s(R.string.sec_diagnosis));
-            for (int i = 0; r != null && i < r.length(); i++) s.add(u.note(r.optString(i), u.bad));
-            for (int i = 0; w != null && i < w.length(); i++) s.add(u.note(w.optString(i), u.warn));
+            s.add(s.diagCard(badList, warnList), Ui.lp(-1, -2, 0, 0, 0, 0));
         }
         JSONArray wl = o.optJSONArray("wakelocks");
         if (wl != null && wl.length() > 0) {
             s.section(L.s(R.string.dp_sec_wakelocks));
-            s.add(timeBox(wl));
+            LinearLayout card = s.card();
+            for (int i = 0; i < wl.length(); i++) {
+                JSONObject x = wl.optJSONObject(i);
+                if (i > 0) card.addView(s.divider(14));
+                String v = DrainStats.dur(x.optLong("ms")) + (x.has("n") ? " · " + L.s(R.string.times, x.optLong("n")) : "");
+                View row = kvRow(x.optString("name"), v);
+                row.setPadding(u.dp(14), u.dp(10), u.dp(14), u.dp(10));
+                card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            s.add(card, Ui.lp(-1, -2, 0, 0, 0, 0));
         }
         JSONArray al = o.optJSONArray("alarmTags");
         if (al != null && al.length() > 0) {
             s.section(L.s(R.string.dp_sec_alarms));
-            LinearLayout box = box();
+            LinearLayout card = s.card();
             for (int i = 0; i < al.length(); i++) {
                 JSONObject x = al.optJSONObject(i);
-                box.addView(kvRow(x.optString("name"), L.s(R.string.times, x.optLong("n"))), Ui.lp(-1, -2, 0, i > 0 ? u.dp(5) : 0, 0, 0));
+                if (i > 0) card.addView(s.divider(14));
+                View row = kvRow(x.optString("name"), L.s(R.string.times, x.optLong("n")));
+                row.setPadding(u.dp(14), u.dp(10), u.dp(14), u.dp(10));
+                card.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
-            s.add(box);
+            s.add(card, Ui.lp(-1, -2, 0, 0, 0, 0));
         }
 
-        // 操作：仅限单一包名的普通应用
+        // 操作：仅限单一包名的普通应用（紧凑并排，不再堆叠冗余「关闭」按钮）
         if (uid % 100000 >= 10000 && pk != null && pk.length() == 1 && !pk.optString(0).equals(a.getPackageName())) {
             String pkg = pk.optString(0);
             int user = uid / 100000;
-            s.action(L.s(R.string.limits_title), Sheet.NORMAL, () -> a.showAppLimits(pkg, user, name));
-            s.action(L.s(R.string.act_force_stop), Sheet.PRIMARY, () -> a.run("FORCESTOP " + pkg + " " + user));
-            s.action(L.s(R.string.act_disable_app), Sheet.DANGER, () -> a.confirm(L.s(R.string.confirm_disable_title, name),
-                    L.s(R.string.dp_disable_msg), L.s(R.string.act_disable),
-                    () -> a.run("APP_DISABLE " + pkg + " " + user)));
+            s.actionRow(
+                    Sheet.Btn.of(L.s(R.string.limits_title), Sheet.NORMAL, () -> a.showAppLimits(pkg, user, name)),
+                    Sheet.Btn.of(L.s(R.string.act_force_stop), Sheet.PRIMARY, () -> a.run("FORCESTOP " + pkg + " " + user))
+            );
+            s.actionRow(
+                    Sheet.Btn.of(L.s(R.string.act_disable_app), Sheet.DANGER, () -> a.confirm(
+                            L.s(R.string.confirm_disable_title, name),
+                            L.s(R.string.dp_disable_msg), L.s(R.string.act_disable),
+                            () -> a.run("APP_DISABLE " + pkg + " " + user)))
+            );
         }
-        s.action(L.s(R.string.close), Sheet.NORMAL, null);
         s.show();
     }
 

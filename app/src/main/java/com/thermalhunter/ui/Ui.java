@@ -157,19 +157,20 @@ final class Ui {
         return t;
     }
 
-    /** 小数据块：标题 + 数值，用于负载卡片和详情页。 */
+    /** 小数据块：标题 + 数值，用于详情页指标网格（白底细描边卡片）。 */
     LinearLayout tile(String label, String value, int valueColor) {
         LinearLayout t = col();
-        t.setPadding(dp(12), dp(10), dp(12), dp(10));
-        t.setBackground(round(sunken, dp(14)));
+        t.setPadding(dp(11), dp(10), dp(11), dp(10));
+        t.setBackground(card(dp(14)));
         TextView l = text(label, 11, dim, false);
         l.setSingleLine(true);
-        TextView v = text(value, 16, valueColor, true);
+        l.setEllipsize(TextUtils.TruncateAt.END);
+        TextView v = text(value, 15, valueColor, true);
         v.setFontFeatureSettings("tnum");
         v.setSingleLine(true);
         v.setEllipsize(TextUtils.TruncateAt.END);
         t.addView(l);
-        t.addView(v, lp(-2, -2, 0, dp(2), 0, 0));
+        t.addView(v, lp(-1, -2, 0, dp(3), 0, 0));
         return t;
     }
 

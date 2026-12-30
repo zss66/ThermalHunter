@@ -679,4 +679,7 @@
     <string name="hide_unit_items">件</string>
     <string name="hide_mod_reinstall">更新 / 再導入</string>
     <string name="hide_mod_not_installed_short">モジュール未導入</string>
+    <string name="picker_filter_all">すべて (%1$d)</string>
+    <string name="picker_filter_selected">選択済み (%1$d)</string>
+    <string name="picker_save_count">保存 (%1$d件)</string>
 </resources>

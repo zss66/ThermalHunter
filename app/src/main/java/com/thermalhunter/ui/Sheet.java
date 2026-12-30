@@ -2,9 +2,12 @@ package com.thermalhunter.ui;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -16,9 +19,33 @@ import android.widget.TextView;
 
 import com.thermalhunter.R;
 
+import java.util.List;
+
 /** 统一风格的底部弹出面板，替代系统 AlertDialog。 */
 final class Sheet {
     static final int NORMAL = 0, PRIMARY = 1, DANGER = 2, DANGER_FILLED = 3;
+
+    static final class Btn {
+        final String label;
+        final int style;
+        final boolean dismissOnClick;
+        final Runnable onClick;
+
+        private Btn(String label, int style, boolean dismissOnClick, Runnable onClick) {
+            this.label = label;
+            this.style = style;
+            this.dismissOnClick = dismissOnClick;
+            this.onClick = onClick;
+        }
+
+        static Btn of(String label, int style, Runnable onClick) {
+            return new Btn(label, style, true, onClick);
+        }
+
+        static Btn of(String label, int style, boolean dismissOnClick, Runnable onClick) {
+            return new Btn(label, style, dismissOnClick, onClick);
+        }
+    }
 
     private final Context ctx;
     private final Ui u;
@@ -46,7 +73,7 @@ final class Sheet {
         handleWrap.addView(handle, hl);
         panel.addView(handleWrap, new LinearLayout.LayoutParams(-1, -2));
 
-        // 固定标题栏（调用 title() 后显示，滚动内容时始终固定在顶部）
+        // 固定标题栏（调用 title() 或 customHeader() 后显示，滚动内容时始终固定在顶部）
         headerWrap = u.col();
         headerWrap.setPadding(u.dp(20), u.dp(4), u.dp(16), u.dp(12));
         headerWrap.setVisibility(View.GONE);
@@ -72,7 +99,7 @@ final class Sheet {
         panel.addView(actionsDivider, new LinearLayout.LayoutParams(-1, u.dp(1)));
 
         actionsWrap = u.col();
-        actionsWrap.setPadding(u.dp(20), u.dp(12), u.dp(20), u.dp(18));
+        actionsWrap.setPadding(u.dp(16), u.dp(12), u.dp(16), u.dp(16));
         actionsWrap.setVisibility(View.GONE);
         actions = u.col();
         actionsWrap.addView(actions, new LinearLayout.LayoutParams(-1, -2));
@@ -96,16 +123,16 @@ final class Sheet {
         return bgd;
     }
 
-    /** 使用浅灰画布承载白底分组卡片（与一级页面保持一致的层次）。 */
+    /** 使用浅灰画布承载白底分组卡片（与一级页面和 Root 隐身页保持一致的层次）。 */
     Sheet groupedSurface() {
         grouped = true;
         sv.setBackgroundColor(u.bg);
-        body.setPadding(u.dp(16), u.dp(12), u.dp(16), u.dp(16));
+        body.setPadding(u.dp(16), u.dp(12), u.dp(16), u.dp(18));
         actionsWrap.setBackgroundColor(u.card);
         return this;
     }
 
-    /** 将底部操作栏切换为单行双按钮横向排布，释放纵向空间。 */
+    /** 将底部操作栏切换为单行多按钮横向排布，释放纵向空间。 */
     Sheet horizontalActions() {
         horizontal = true;
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -113,11 +140,20 @@ final class Sheet {
         return this;
     }
 
+    private TextView closeButton() {
+        TextView close = u.text("×", 20, u.dim, false);
+        close.setGravity(Gravity.CENTER);
+        close.setContentDescription(ctx.getString(R.string.close));
+        close.setBackground(u.ripple(Ui.round(u.sunken, u.dp(16))));
+        close.setOnClickListener(v -> dialog.dismiss());
+        return close;
+    }
+
     Sheet title(String title, String sub) {
         headerWrap.removeAllViews();
         LinearLayout row = u.row();
         LinearLayout tc = u.col();
-        TextView t = u.text(title, 19, u.fg, true);
+        TextView t = u.text(title, 18, u.fg, true);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
         tc.addView(t);
@@ -127,14 +163,7 @@ final class Sheet {
             tc.addView(s, Ui.lp(-1, -2, 0, u.dp(3), 0, 0));
         }
         row.addView(tc, Ui.weight(1));
-
-        // 顶栏右侧圆形关闭按钮（32dp 视觉圆，40dp 点击热区）
-        TextView close = u.text("×", 20, u.dim, false);
-        close.setGravity(Gravity.CENTER);
-        close.setContentDescription(ctx.getString(R.string.close));
-        close.setBackground(u.ripple(Ui.round(u.sunken, u.dp(16))));
-        close.setOnClickListener(v -> dialog.dismiss());
-        row.addView(close, Ui.lp(u.dp(32), u.dp(32), u.dp(12), 0, 0, 0));
+        row.addView(closeButton(), Ui.lp(u.dp(32), u.dp(32), u.dp(12), 0, 0, 0));
 
         headerWrap.addView(row, new LinearLayout.LayoutParams(-1, -2));
         headerWrap.setVisibility(View.VISIBLE);
@@ -142,8 +171,82 @@ final class Sheet {
         return this;
     }
 
+    /** 固定顶栏使用自定义内容（如应用头像 + 名称 + 状态标签），右侧自动附带圆形关闭按钮。 */
+    Sheet customHeader(View headerContent) {
+        headerWrap.removeAllViews();
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+        row.addView(headerContent, Ui.weight(1));
+        row.addView(closeButton(), Ui.lp(u.dp(32), u.dp(32), u.dp(10), u.dp(2), 0, 0));
+
+        headerWrap.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        headerWrap.setVisibility(View.VISIBLE);
+        headerDivider.setVisibility(View.VISIBLE);
+        return this;
+    }
+
+    /** 白底描边圆角分组卡（配合 groupedSurface 使用，风格与 RootHideUi 一致）。 */
+    LinearLayout card() {
+        LinearLayout c = u.col();
+        c.setBackground(u.card(u.dp(16)));
+        c.setClipToOutline(true);
+        return c;
+    }
+
+    /** 卡片内 1dp 内缩分割线。 */
+    View divider(int leftDp) {
+        View div = new View(ctx);
+        div.setBackgroundColor(u.stroke);
+        div.setLayoutParams(Ui.lp(-1, u.dp(1), u.dp(leftDp), 0, u.dp(leftDp > 0 ? 14 : 0), 0));
+        return div;
+    }
+
+    /** 卡片行内点击涟漪。 */
+    Drawable rowRipple() {
+        return new RippleDrawable(ColorStateList.valueOf(Ui.alpha(u.fg, 0x1F)), null, Ui.round(Color.WHITE, 0));
+    }
+
+    /** 统一风格的诊断列表卡（圆形 ! 徽标 + 文本 + 内缩分割线，与 RootHideUi 体检行一致）。 */
+    LinearLayout diagCard(List<String> badList, List<String> warnList) {
+        LinearLayout c = card();
+        int count = 0;
+        if (badList != null) {
+            for (String msg : badList) {
+                if (count++ > 0) c.addView(divider(14));
+                c.addView(diagRow(msg, u.bad), new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
+        if (warnList != null) {
+            for (String msg : warnList) {
+                if (count++ > 0) c.addView(divider(14));
+                c.addView(diagRow(msg, u.warn), new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
+        return c;
+    }
+
+    private View diagRow(String msg, int color) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+        row.setPadding(u.dp(14), u.dp(11), u.dp(14), u.dp(11));
+
+        TextView badge = u.text("!", 12, color, true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(Ui.round(Ui.tint(color), u.dp(10)));
+        row.addView(badge, Ui.lp(u.dp(20), u.dp(20), 0, u.dp(1), u.dp(10), 0));
+
+        TextView tv = u.text(msg, 13, u.fg, false);
+        tv.setLineSpacing(u.dp(2), 1f);
+        row.addView(tv, Ui.weight(1));
+        return row;
+    }
+
     Sheet section(String title) {
-        body.addView(u.text(title, 12, u.dim, true), Ui.lp(-1, -2, 0, u.dp(14), 0, u.dp(6)));
+        TextView tv = u.text(title, 12, u.dim, true);
+        tv.setPadding(u.dp(2), 0, 0, 0);
+        body.addView(tv, Ui.lp(-1, -2, 0, u.dp(14), 0, u.dp(6)));
         return this;
     }
 
@@ -172,13 +275,34 @@ final class Sheet {
         return addAction(label, style, dismissOnClick, r);
     }
 
-    private Sheet addAction(String label, int style, boolean dismissOnClick, Runnable r) {
+    /** 添加一行横向等宽按钮（1-3 个并排），避免多操作纵向堆叠挤压内容区。 */
+    Sheet actionRow(Btn... btns) {
+        if (btns == null || btns.length == 0) return this;
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < btns.length; i++) {
+            Btn spec = btns[i];
+            if (spec == null) continue;
+            TextView b = buildButton(spec.label, spec.style, spec.dismissOnClick, spec.onClick);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (row.getChildCount() > 0) lp.leftMargin = u.dp(10);
+            row.addView(b, lp);
+        }
+        if (row.getChildCount() > 0) {
+            actions.addView(row, Ui.lp(-1, -2, 0, actions.getChildCount() > 0 ? u.dp(8) : 0, 0, 0));
+        }
+        return this;
+    }
+
+    private TextView buildButton(String label, int style, boolean dismissOnClick, Runnable r) {
         TextView b = u.text(label, 14, u.fg, true);
         b.setGravity(Gravity.CENTER);
         b.setSingleLine(true);
         b.setEllipsize(TextUtils.TruncateAt.END);
-        b.setPadding(u.dp(12), u.dp(12), u.dp(12), u.dp(12));
-        int radius = u.dp(14);
+        b.setMinimumHeight(u.dp(44));
+        b.setPadding(u.dp(12), u.dp(11), u.dp(12), u.dp(11));
+        int radius = u.dp(13);
         switch (style) {
             case PRIMARY:
                 b.setTextColor(Color.WHITE);
@@ -199,6 +323,11 @@ final class Sheet {
             if (dismissOnClick) dialog.dismiss();
             if (r != null) r.run();
         });
+        return b;
+    }
+
+    private Sheet addAction(String label, int style, boolean dismissOnClick, Runnable r) {
+        TextView b = buildButton(label, style, dismissOnClick, r);
         if (horizontal) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
             if (actions.getChildCount() > 0) lp.leftMargin = u.dp(10);

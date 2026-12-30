@@ -679,4 +679,7 @@
     <string name="hide_unit_items">개</string>
     <string name="hide_mod_reinstall">업데이트</string>
     <string name="hide_mod_not_installed_short">모듈 미설치</string>
+    <string name="picker_filter_all">전체 (%1$d)</string>
+    <string name="picker_filter_selected">선택됨 (%1$d)</string>
+    <string name="picker_save_count">저장 (%1$d개)</string>
 </resources>

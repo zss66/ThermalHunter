@@ -679,4 +679,7 @@
     <string name="hide_unit_items">个</string>
     <string name="hide_mod_reinstall">更新 / 重装</string>
     <string name="hide_mod_not_installed_short">配套模块未安装</string>
+    <string name="picker_filter_all">全部 (%1$d)</string>
+    <string name="picker_filter_selected">已选 (%1$d)</string>
+    <string name="picker_save_count">保存（%1$d 项）</string>
 </resources>

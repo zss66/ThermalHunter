@@ -679,4 +679,7 @@
     <string name="hide_unit_items">items</string>
     <string name="hide_mod_reinstall">Update</string>
     <string name="hide_mod_not_installed_short">Module not installed</string>
+    <string name="picker_filter_all">All (%1$d)</string>
+    <string name="picker_filter_selected">Selected (%1$d)</string>
+    <string name="picker_save_count">Save (%1$d)</string>
 </resources>
