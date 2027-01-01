@@ -485,6 +485,7 @@
     <string name="compat_enable_warn_title">고위험 호환 수정을 활성화할까요?</string>
     <string name="compat_residue_warn">마운트는 꺼져 있지만 /data/local/tmp/thermalhunter_compat_enforce 파일이 남아 있습니다. 정리를 권장합니다.</string>
     <string name="hide_add_detected">새로 감지된 민감 패키지 %1$d개 추가</string>
+    <string name="hide_add_recommended_targets">감지된 금융/RASP 앱 %1$d개 보호</string>
     <string name="hide_applist_desc">system_server 내장 경량 목록 필터 (Android 11+)</string>
     <string name="hide_applist_desc_api29">Android 11+ 필요 (Android 10에서는 HMA-OSS 사용)</string>
     <string name="hide_applist_hma_warn">HMA-OSS가 이미 활성화되어 있습니다. 중복 필터링을 피하려면 하나만 켜세요.</string>
@@ -547,6 +548,7 @@
     <string name="r_diag_applist_no_targets">보호할 앱이 아직 선택되지 않았습니다</string>
     <string name="r_diag_applist_ok_builtin">내장 숨김 활성: %2$s개 앱에서 %1$s개 숨김</string>
     <string name="r_diag_applist_ok_hma">HMA-OSS 활성 (민감 패키지 %1$s개 감지)</string>
+    <string name="r_diag_applist_unprotected">보호 목록에 없는 금융/RASP 앱 %1$s개 감지: %2$s</string>
     <string name="r_diag_applist_title">앱 목록 노출 검사</string>
     <string name="r_diag_debug_exposed">노출된 설정: %1$s</string>
     <string name="r_diag_debug_hidden">보호 앱 %1$s개에 숨김 적용 중</string>
@@ -599,6 +601,8 @@
     <string name="r_fix_selinux_hide">selinux_hide 활성화</string>
     <string name="r_fix_tricky_enable">TrickyStore 활성화</string>
     <string name="r_fix_tricky_sync">target.txt 동기화</string>
+    <string name="r_fix_protect_recommended">일괄 보호 추가</string>
+    <string name="r_fix_vpn_hide">VPN 숨김 설정</string>
     <string name="r_hide_bad_payload">잘못된 설정 데이터입니다</string>
     <string name="r_hide_bad_zip">잘못된 모듈 압축 파일 경로입니다</string>
     <string name="r_hide_compat_cleaned">CompatFix 마운트를 해제하고 잔여 파일을 삭제했습니다</string>
@@ -619,6 +623,7 @@
     <string name="r_hide_resetprop_missing">resetprop을 찾을 수 없습니다</string>
     <string name="r_hide_tricky_missing">/data/adb/tricky_store 디렉터리를 찾을 수 없습니다</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt 동기화 완료 (+%1$s개)</string>
+    <string name="r_hide_recommended_added">%1$s개 앱을 보호 목록에 추가했습니다 (해당 앱 재시작 시 적용)</string>
     <string name="r_hide_unknown_cmd">알 수 없는 숨김 명령: %1$s</string>
     <string name="r_soft_rebooting">시스템 프레임워크 핫 리부트 중…</string>
     <string name="soft_reboot">핫 리부트</string>

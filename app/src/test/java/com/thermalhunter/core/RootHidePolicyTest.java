@@ -39,8 +39,10 @@ public class RootHidePolicyTest {
         assertEquals(3, RootHidePolicy.HMA_PKGS.size());
         assertTrue(RootHidePolicy.HMA_PKGS.contains("com.tsng.hidemyapplist"));
         assertTrue(RootHidePolicy.HMA_PKGS.contains("org.frknkrc44.hma_oss"));
-        assertTrue(RootHidePolicy.HMA_PKGS.contains("com.byyoung.setting"));
+        assertTrue(RootHidePolicy.HMA_PKGS.contains("com.google.android.hmal"));
+        assertFalse(RootHidePolicy.HMA_PKGS.contains("com.byyoung.setting"));
         assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.containsAll(RootHidePolicy.HMA_PKGS));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.byyoung.setting"));
 
         assertEquals(
                 Arrays.asList(
@@ -357,6 +359,69 @@ public class RootHidePolicyTest {
         assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("dev.idroid.panel"));
         assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("li.songe.gkd"));
         assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("roro.stellar.manager"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.naiwa.elevate"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.android.adbkeyboard"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.devi766.diodos.meta"));
+        assertTrue(RootHidePolicy.KNOWN_SENSITIVE_PKGS.contains("com.rezvorck.tiktokplugin"));
+    }
+
+    @Test
+    public void knownProtectedPkgsIncludesMoretaPayAndFinancialApps() {
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.moreta.moretamobile"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.dogpay.app"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("money.infini.infiniapp"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.eg.android.AlipayGphone"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.unionpay"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("cn.gov.pbc.dcep"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.google.android.apps.walletnfcrel"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.paypal.android.p2pmobile"));
+        assertFalse(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("android"));
+        assertFalse(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("system"));
+        assertFalse(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.thermalhunter"));
+    }
+
+    @Test(expected = UnsupportedOperationException.class)
+    public void knownProtectedPkgsIsImmutable() {
+        RootHidePolicy.KNOWN_PROTECTED_PKGS.add("com.example.bank");
+    }
+
+    @Test
+    public void isRaspLibNameMatchesDedicatedRaspSdksOnly() {
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libts.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/armeabi-v7a/libts.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("libts.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libfreerasp.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libbangcle_risk.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libbangcle_risk00.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libpromonshield.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libvkey.so"));
+
+        assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libts_multiplatform.so"));
+        assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libtsmsc.so"));
+        assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libDexHelper.so"));
+        assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libjiagu.so"));
+        assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libtersafe.so"));
+        assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libreactnative.so"));
+        assertFalse(RootHidePolicy.isRaspLibName(""));
+        assertFalse(RootHidePolicy.isRaspLibName(null));
+    }
+
+    @Test
+    public void parseAppDirPackageNameExtractsPackageFromAndroidAppDirs() {
+        assertEquals("com.moreta.moretamobile",
+                RootHidePolicy.parseAppDirPackageName("com.moreta.moretamobile-kNXP2d7wb5PKgNycKnrLHA=="));
+        assertEquals("com.byyoung.setting",
+                RootHidePolicy.parseAppDirPackageName("com.byyoung.setting-i2a9IHl-d9ZJWKHm37gjpA=="));
+        assertEquals("com.dogpay.app",
+                RootHidePolicy.parseAppDirPackageName("com.dogpay.app-vNQlX3eEI5GmaYbA9bu8-w=="));
+        assertEquals("com.example.app",
+                RootHidePolicy.parseAppDirPackageName("com.example.app-1"));
+        assertEquals("com.example.my-app",
+                RootHidePolicy.parseAppDirPackageName("com.example.my-app-kNXP2d7wb5PKgNycKnrLHA=="));
+        assertNull(RootHidePolicy.parseAppDirPackageName("~~ALViQvpkTD0o-EOX5ZFXeg=="));
+        assertNull(RootHidePolicy.parseAppDirPackageName("nodot-kNXP2d=="));
+        assertNull(RootHidePolicy.parseAppDirPackageName(""));
+        assertNull(RootHidePolicy.parseAppDirPackageName(null));
     }
 
     @Test

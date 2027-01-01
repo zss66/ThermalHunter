@@ -485,6 +485,7 @@
     <string name="compat_enable_warn_title">Activer ce correctif à haut risque ?</string>
     <string name="compat_residue_warn">Le montage est inactif mais /data/local/tmp/thermalhunter_compat_enforce est encore présent. Nettoyez-le.</string>
     <string name="hide_add_detected">Ajouter %1$d paquets sensibles détectés</string>
+    <string name="hide_add_recommended_targets">Protéger %1$d apps financières/RASP détectées</string>
     <string name="hide_applist_desc">HMA léger intégré dans system_server (Android 11+)</string>
     <string name="hide_applist_desc_api29">Android 11+ requis (utilisez HMA-OSS sur Android 10)</string>
     <string name="hide_applist_hma_warn">HMA-OSS est déjà actif. N\'activez qu\'un seul masquage de liste.</string>
@@ -547,6 +548,7 @@
     <string name="r_diag_applist_no_targets">Aucune application protégée sélectionnée</string>
     <string name="r_diag_applist_ok_builtin">Masquage intégré : %1$s paquets masqués pour %2$s apps</string>
     <string name="r_diag_applist_ok_hma">HMA-OSS actif (%1$s paquets sensibles détectés)</string>
+    <string name="r_diag_applist_unprotected">%1$s apps financières/RASP absentes de la liste protégée : %2$s</string>
     <string name="r_diag_applist_title">Exposition de la liste d\'apps</string>
     <string name="r_diag_debug_exposed">Paramètres exposés : %1$s</string>
     <string name="r_diag_debug_hidden">Masqué pour %1$s applications protégées</string>
@@ -599,6 +601,8 @@
     <string name="r_fix_selinux_hide">Activer selinux_hide</string>
     <string name="r_fix_tricky_enable">Activer TrickyStore</string>
     <string name="r_fix_tricky_sync">Synchroniser target.txt</string>
+    <string name="r_fix_protect_recommended">Protéger ces apps</string>
+    <string name="r_fix_vpn_hide">Configurer le masquage VPN</string>
     <string name="r_hide_bad_payload">Données de configuration invalides</string>
     <string name="r_hide_bad_zip">Chemin d\'archive de module invalide</string>
     <string name="r_hide_compat_cleaned">CompatFix démonté et résidus supprimés</string>
@@ -619,6 +623,7 @@
     <string name="r_hide_resetprop_missing">resetprop introuvable</string>
     <string name="r_hide_tricky_missing">Dossier /data/adb/tricky_store introuvable</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt synchronisé (+%1$s)</string>
+    <string name="r_hide_recommended_added">%1$s apps ajoutées à la liste protégée (redémarrez-les)</string>
     <string name="r_hide_unknown_cmd">Commande de masquage inconnue : %1$s</string>
     <string name="r_soft_rebooting">Redémarrage à chaud du framework…</string>
     <string name="soft_reboot">Redémarrer à chaud</string>

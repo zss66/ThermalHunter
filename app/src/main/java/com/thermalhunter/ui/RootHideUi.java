@@ -486,6 +486,18 @@ final class RootHideUi {
             content.addView(addCard, Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
         }
 
+        // 检测到尚未保护的金融/RASP 风控应用时提供一键保护入口（同步加入 Root 隐身与 VPN 隐身）
+        Set<String> recommendedTargets = jsonArrayToSet(diag.optJSONArray("recommendedTargets"));
+        recommendedTargets.removeAll(targets);
+        if (!recommendedTargets.isEmpty()) {
+            LinearLayout recCard = groupCard(14);
+            recCard.addView(actionRow(
+                    L.s(R.string.hide_add_recommended_targets, recommendedTargets.size()),
+                    u.accent,
+                    () -> dispatchFix("HIDE_ADD_RECOMMENDED_TARGETS", false, sid)));
+            content.addView(recCard, Ui.lp(-1, -2, 0, u.dp(10), 0, 0));
+        }
+
         // 同步到 VPN 隐身名单行
         LinearLayout vpnSyncCard = groupCard(14);
         vpnSyncCard.addView(actionRow(L.s(R.string.hide_sync_vpn), u.accent, () -> {
@@ -731,6 +743,19 @@ final class RootHideUi {
         }
         if ("HIDE_MODULE_INSTALL".equals(fixAction)) {
             installModule(sid);
+            return;
+        }
+        if ("HIDE_ADD_RECOMMENDED_TARGETS".equals(fixAction)) {
+            busy = true;
+            showNotice(L.s(R.string.hide_working), true);
+            mon.call("HIDE_ADD_RECOMMENDED_TARGETS", r -> {
+                if (isStale(sid)) return;
+                Set<String> addedPkgs = jsonArrayToSet(r.optJSONArray("addedPkgs"));
+                if (r.optBoolean("ok", false) && !addedPkgs.isEmpty()) {
+                    activity.mergeVpnHidePkgs(addedPkgs, null);
+                }
+                handleActionResult(r, false, sid);
+            });
             return;
         }
         String cmd = fixAction;

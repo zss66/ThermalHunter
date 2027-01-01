@@ -485,6 +485,7 @@
     <string name="compat_enable_warn_title">高リスクの互換修正を有効にしますか？</string>
     <string name="compat_residue_warn">マウントは無効ですが /data/local/tmp/thermalhunter_compat_enforce が残っています。削除を推奨します。</string>
     <string name="hide_add_detected">新しく検出された機密パッケージ %1$d 個を追加</string>
+    <string name="hide_add_recommended_targets">検出された金融/RASP アプリ %1$d 個を保護</string>
     <string name="hide_applist_desc">system_server 内の軽量 HMA で一覧をフィルタ（Android 11+）</string>
     <string name="hide_applist_desc_api29">Android 11+ が必要です（Android 10 では HMA-OSS を利用）</string>
     <string name="hide_applist_hma_warn">HMA-OSS が有効です。重複フィルタを避けるため、どちらか一方のみを有効にしてください。</string>
@@ -547,6 +548,7 @@
     <string name="r_diag_applist_no_targets">保護対象のアプリが未選択です</string>
     <string name="r_diag_applist_ok_builtin">内蔵隠蔽が有効：%2$s 個のアプリから %1$s 個を隠蔽</string>
     <string name="r_diag_applist_ok_hma">HMA-OSS 有効（機密パッケージ %1$s 個を検出）</string>
+    <string name="r_diag_applist_unprotected">保護リスト未登録の金融/RASP アプリ %1$s 個を検出：%2$s</string>
     <string name="r_diag_applist_title">アプリ一覧の露出</string>
     <string name="r_diag_debug_exposed">露出している設定：%1$s</string>
     <string name="r_diag_debug_hidden">保護対象アプリ %1$s 個から隠蔽中</string>
@@ -599,6 +601,8 @@
     <string name="r_fix_selinux_hide">selinux_hide を有効化</string>
     <string name="r_fix_tricky_enable">TrickyStore を有効化</string>
     <string name="r_fix_tricky_sync">target.txt を同期</string>
+    <string name="r_fix_protect_recommended">まとめて保護</string>
+    <string name="r_fix_vpn_hide">VPN 隠蔽を設定</string>
     <string name="r_hide_bad_payload">無効な設定データです</string>
     <string name="r_hide_bad_zip">無効なモジュールアーカイブパスです</string>
     <string name="r_hide_compat_cleaned">CompatFix を解除し残留ファイルを削除しました</string>
@@ -619,6 +623,7 @@
     <string name="r_hide_resetprop_missing">resetprop が見つかりません</string>
     <string name="r_hide_tricky_missing">/data/adb/tricky_store ディレクトリが見つかりません</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt を同期しました（+%1$s 件）</string>
+    <string name="r_hide_recommended_added">%1$s 個のアプリを保護リストに追加しました（対象アプリ再起動で反映）</string>
     <string name="r_hide_unknown_cmd">不明な隠蔽コマンド：%1$s</string>
     <string name="r_soft_rebooting">フレームワークをホットリブート中…</string>
     <string name="soft_reboot">ホットリブート</string>

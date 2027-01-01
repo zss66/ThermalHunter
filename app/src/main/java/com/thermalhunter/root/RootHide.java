@@ -25,8 +25,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipFile;
 
 /**
  * Root-side diagnostics, config persistence, 1-tap remediation, and companion KSU module
@@ -61,6 +63,17 @@ final class RootHide {
     private static final String KSUD = "/data/adb/ksud";
     private static final String APD = "/data/adb/apd";
     private static final String PACKAGES_LIST = "/data/system/packages.list";
+    private static final String DATA_APP_DIR = "/data/app";
+    private static final String[] RASP_APK_NAMES = {
+            "split_config.arm64_v8a.apk",
+            "split_config.armeabi_v7a.apk",
+            "base.apk"
+    };
+    private static final String[] RASP_ABI_PREFIXES = {
+            "lib/arm64-v8a/",
+            "lib/armeabi-v7a/"
+    };
+    private static final ConcurrentHashMap<String, Boolean> sRaspScanCache = new ConcurrentHashMap<>();
     private static final String[] BOOT_PROP_KEYS = {
             "ro.boot.verifiedbootstate",
             "ro.boot.flash.locked",
@@ -187,6 +200,8 @@ final class RootHide {
                 return act.setKsuEnabled("tricky_store", true);
             case "HIDE_FIX_KSU_FEATURE":
                 return fixKsuFeature(arg1, arg2);
+            case "HIDE_ADD_RECOMMENDED_TARGETS":
+                return addRecommendedTargets(arg1);
             case "HIDE_MODULE_INSTALL":
                 return installModule(arg1);
             default:
@@ -200,7 +215,7 @@ final class RootHide {
         Set<String> installedPkgs = readInstalledPackages();
         LspModules.Result lsp = LspModules.get();
         List<KsuModules.Module> ksuMods = KsuModules.get();
-        boolean hmaActive = isHmaActive(installedPkgs, ksuMods);
+        boolean hmaActive = isHmaActive(installedPkgs, ksuMods, lsp);
         Set<String> detectedSensitive = detectSensitivePkgs(installedPkgs, lsp);
 
         JSONObject rawCfg = loadOrCreateConfig(hmaActive, detectedSensitive);
@@ -209,6 +224,7 @@ final class RootHide {
         Set<String> targets = jsonArrayToSafeSet(rawCfg.optJSONArray("targets"));
         Set<String> hiddenPkgs = jsonArrayToSafeSet(rawCfg.optJSONArray("hiddenPkgs"));
         Map<String, Boolean> moduleConf = RootHidePolicy.parseConfigConf(Sys.readAll(CONFIG_CONF, 64 * 1024));
+        Set<String> recommendedTargets = detectRecommendedTargets(installedPkgs, hiddenPkgs, targets);
 
         boolean hookActive = isHookActive();
         int sdkInt = Build.VERSION.SDK_INT;
@@ -246,7 +262,7 @@ final class RootHide {
         checks.put(checkBootProps(Boolean.TRUE.equals(moduleConf.get("SPOOF_DEBUG_PROPS"))));
         checks.put(checkDebugSettings(debugHide, hookActive, targets));
         checks.put(checkAppListExposure(sdkInt, hmaActive, appListHide, hookActive,
-                targets, hiddenPkgs, detectedSensitive));
+                targets, hiddenPkgs, detectedSensitive, recommendedTargets));
         checks.put(checkTrickyStore(trickyInstalled, trickyEnabled, targets, installedPkgs));
         checks.put(checkVpnStatus(targets));
 
@@ -276,6 +292,7 @@ final class RootHide {
                 .put("config", configOut)
                 .put("module", modInfo)
                 .put("detectedSensitivePkgs", toSortedJsonArray(detectedSensitive))
+                .put("recommendedTargets", toSortedJsonArray(recommendedTargets))
                 .put("leakedLspScopes", toJsonArray(leakedLspScopes))
                 .put("hmaActive", hmaActive)
                 .put("susfsDetected", susfsDetected)
@@ -515,14 +532,15 @@ final class RootHide {
                 T.k("r_diag_debug_title"), T.k("r_diag_debug_exposed", joinStrings(active, ", ")), "", "", false);
     }
 
-    private static JSONObject checkAppListExposure(
+    static JSONObject checkAppListExposure(
             int sdkInt,
             boolean hmaActive,
             boolean appListHide,
             boolean hookActive,
             Set<String> targets,
             Set<String> hiddenPkgs,
-            Set<String> detectedSensitive) throws JSONException {
+            Set<String> detectedSensitive,
+            Set<String> recommendedTargets) throws JSONException {
         if (sdkInt < 30) {
             if (hmaActive) {
                 return makeCheck("applist_exposure", "ok",
@@ -546,6 +564,13 @@ final class RootHide {
         if (!hookActive) {
             return makeCheck("applist_exposure", "warn",
                     T.k("r_diag_applist_title"), T.k("r_diag_applist_hook_inactive"), "", "", false);
+        }
+        if (recommendedTargets != null && !recommendedTargets.isEmpty()) {
+            String sample = joinSample(new ArrayList<>(recommendedTargets), 3, 48);
+            return makeCheck("applist_exposure", "warn",
+                    T.k("r_diag_applist_title"),
+                    T.k("r_diag_applist_unprotected", recommendedTargets.size(), sample),
+                    "HIDE_ADD_RECOMMENDED_TARGETS", T.k("r_fix_protect_recommended"), false);
         }
         if (targets.isEmpty()) {
             return makeCheck("applist_exposure", "warn",
@@ -614,7 +639,7 @@ final class RootHide {
             return makeCheck("vpn_status", "warn",
                     T.k("r_diag_vpn_title"),
                     T.k("r_diag_vpn_missing", joinStrings(vpnIfaces, ", "), missing),
-                    "", "", false);
+                    "OPEN_VPN_HIDE", T.k("r_fix_vpn_hide"), false);
         }
         return makeCheck("vpn_status", "ok",
                 T.k("r_diag_vpn_title"), T.k("r_diag_vpn_ok"), "", "", false);
@@ -626,7 +651,7 @@ final class RootHide {
         Set<String> installedPkgs = readInstalledPackages();
         LspModules.Result lsp = LspModules.get();
         List<KsuModules.Module> ksuMods = KsuModules.get();
-        boolean hmaActive = isHmaActive(installedPkgs, ksuMods);
+        boolean hmaActive = isHmaActive(installedPkgs, ksuMods, lsp);
         Set<String> detectedSensitive = detectSensitivePkgs(installedPkgs, lsp);
 
         JSONObject rawCfg = loadOrCreateConfig(hmaActive, detectedSensitive);
@@ -859,6 +884,73 @@ final class RootHide {
                     uid, gid, mode);
         }
         return merged.added;
+    }
+
+    private static JSONObject addRecommendedTargets(String b64) throws Exception {
+        Set<String> installedPkgs = readInstalledPackages();
+        LspModules.Result lsp = LspModules.get();
+        List<KsuModules.Module> ksuMods = KsuModules.get();
+        boolean hmaActive = isHmaActive(installedPkgs, ksuMods, lsp);
+        Set<String> detectedSensitive = detectSensitivePkgs(installedPkgs, lsp);
+
+        JSONObject rawCfg = loadOrCreateConfig(hmaActive, detectedSensitive);
+        boolean appListHide = rawCfg.optBoolean("appListHide", !hmaActive);
+        boolean debugHide = rawCfg.optBoolean("debugHide", true);
+        Set<String> targets = jsonArrayToSafeSet(rawCfg.optJSONArray("targets"));
+        Set<String> hiddenPkgs = jsonArrayToSafeSet(rawCfg.optJSONArray("hiddenPkgs"));
+        hiddenPkgs.add("com.thermalhunter");
+
+        Set<String> toAdd = new TreeSet<>();
+        if (b64 != null && !b64.isEmpty()) {
+            try {
+                String json = new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
+                List<String> valid = parseAndValidatePkgArray(new JSONArray(json), true);
+                if (valid == null) return fail(T.k("r_bad_pkg"));
+                for (String pkg : valid) {
+                    if (!targets.contains(pkg) && !hiddenPkgs.contains(pkg)
+                            && !"com.thermalhunter".equals(pkg)) {
+                        toAdd.add(pkg);
+                    }
+                }
+            } catch (Throwable e) {
+                return fail(T.k("r_hide_bad_payload"));
+            }
+        } else {
+            toAdd.addAll(detectRecommendedTargets(installedPkgs, hiddenPkgs, targets));
+        }
+
+        if (!toAdd.isEmpty()) {
+            targets.addAll(toAdd);
+            List<String> sortedTargets = new ArrayList<>(targets);
+            Collections.sort(sortedTargets);
+            List<String> sortedHidden = new ArrayList<>(hiddenPkgs);
+            Collections.sort(sortedHidden);
+
+            JSONObject rootCfg = new JSONObject()
+                    .put("version", 1)
+                    .put("appListHide", appListHide)
+                    .put("debugHide", debugHide)
+                    .put("targets", toJsonArray(sortedTargets))
+                    .put("hiddenPkgs", toJsonArray(sortedHidden));
+
+            writeAtomic(new File(ROOTHIDE_JSON),
+                    rootCfg.toString().getBytes(StandardCharsets.UTF_8),
+                    SYSTEM_UID, SYSTEM_UID, 0600, 0700);
+            StringBuilder targetsTxt = new StringBuilder();
+            for (String pkg : sortedTargets) targetsTxt.append(pkg).append('\n');
+            writeAtomic(new File(TARGETS_LIST),
+                    targetsTxt.toString().getBytes(StandardCharsets.UTF_8),
+                    ROOT_UID, ROOT_UID, 0600, 0700);
+
+            Map<String, Boolean> moduleConf = RootHidePolicy.parseConfigConf(Sys.readAll(CONFIG_CONF, 64 * 1024));
+            if (Boolean.TRUE.equals(moduleConf.get("TRICKY_SYNC")) && new File(TRICKY_DATA_DIR).isDirectory()) {
+                syncTrickyImpl(targets, installedPkgs);
+            }
+        }
+
+        return ok(T.k("r_hide_recommended_added", toAdd.size()))
+                .put("added", toAdd.size())
+                .put("addedPkgs", toSortedJsonArray(toAdd));
     }
 
     private static JSONObject fixKsuFeature(String name, String val) throws Exception {
@@ -1129,13 +1221,132 @@ final class RootHide {
         return pkgs;
     }
 
-    private static boolean isHmaActive(Set<String> installedPkgs, List<KsuModules.Module> ksuMods) {
-        for (String pkg : RootHidePolicy.HMA_PKGS) {
-            if (installedPkgs.contains(pkg)) return true;
+    static boolean isHmaActive(
+            Set<String> installedPkgs,
+            List<KsuModules.Module> ksuMods,
+            LspModules.Result lsp) {
+        if (ksuMods != null) {
+            for (KsuModules.Module m : ksuMods) {
+                if (m != null && m.id != null && !m.disabled && !m.remove) {
+                    String lower = m.id.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.startsWith("hma") || lower.contains("_hma") || lower.contains("hidemyapplist")) {
+                        return true;
+                    }
+                }
+            }
         }
-        for (KsuModules.Module m : ksuMods) {
-            if (m != null && m.id != null && !m.disabled && !m.remove && m.id.startsWith("hma")) {
-                return true;
+        if (lsp != null && lsp.available) {
+            for (LspModules.Module m : lsp.modules) {
+                if (m != null && m.enabled && m.pkg != null && RootHidePolicy.HMA_PKGS.contains(m.pkg)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (installedPkgs != null) {
+            for (String pkg : RootHidePolicy.HMA_PKGS) {
+                if (installedPkgs.contains(pkg)) return true;
+            }
+        }
+        return false;
+    }
+
+    static Set<String> collectRecommendedTargets(
+            Set<String> installedPkgs,
+            Set<String> raspDetectedPkgs,
+            Set<String> hiddenPkgs,
+            Set<String> currentTargets) {
+        Set<String> out = new TreeSet<>();
+        if (installedPkgs != null) {
+            for (String pkg : RootHidePolicy.KNOWN_PROTECTED_PKGS) {
+                if (installedPkgs.contains(pkg)) out.add(pkg);
+            }
+        }
+        if (raspDetectedPkgs != null) {
+            for (String pkg : raspDetectedPkgs) {
+                if (isHideablePackage(pkg)) out.add(pkg);
+            }
+        }
+        out.remove("com.thermalhunter");
+        out.remove("android");
+        out.remove("system");
+        if (hiddenPkgs != null) out.removeAll(hiddenPkgs);
+        if (currentTargets != null) out.removeAll(currentTargets);
+        return out;
+    }
+
+    private static Set<String> detectRecommendedTargets(
+            Set<String> installedPkgs,
+            Set<String> hiddenPkgs,
+            Set<String> currentTargets) {
+        Set<String> skip = new LinkedHashSet<>();
+        skip.add("com.thermalhunter");
+        skip.addAll(RootHidePolicy.KNOWN_PROTECTED_PKGS);
+        if (hiddenPkgs != null) skip.addAll(hiddenPkgs);
+        if (currentTargets != null) skip.addAll(currentTargets);
+        Set<String> rasp = scanRaspPackagesInDir(new File(DATA_APP_DIR), skip);
+        return collectRecommendedTargets(installedPkgs, rasp, hiddenPkgs, currentTargets);
+    }
+
+    static Set<String> scanRaspPackagesInDir(File appRoot, Set<String> skipPkgs) {
+        Set<String> found = new TreeSet<>();
+        if (appRoot == null || !appRoot.isDirectory()) return found;
+        File[] topEntries = appRoot.listFiles();
+        if (topEntries == null) return found;
+        for (File entry : topEntries) {
+            if (entry == null || !entry.isDirectory()) continue;
+            String name = entry.getName();
+            if (name.startsWith("~~")) {
+                File[] subEntries = entry.listFiles();
+                if (subEntries == null) continue;
+                for (File pkgDir : subEntries) {
+                    inspectPkgDirForRasp(pkgDir, skipPkgs, found);
+                }
+            } else {
+                inspectPkgDirForRasp(entry, skipPkgs, found);
+            }
+        }
+        return found;
+    }
+
+    private static void inspectPkgDirForRasp(File pkgDir, Set<String> skipPkgs, Set<String> found) {
+        if (pkgDir == null || !pkgDir.isDirectory()) return;
+        String pkg = RootHidePolicy.parseAppDirPackageName(pkgDir.getName());
+        if (pkg == null || (skipPkgs != null && skipPkgs.contains(pkg))) return;
+        String cacheKey = pkgDir.getAbsolutePath() + "@" + pkgDir.lastModified();
+        Boolean cached = sRaspScanCache.get(cacheKey);
+        if (cached != null) {
+            if (cached) found.add(pkg);
+            return;
+        }
+        boolean hit = hasRaspNativeLib(pkgDir);
+        if (sRaspScanCache.size() > 1024) sRaspScanCache.clear();
+        sRaspScanCache.put(cacheKey, hit);
+        if (hit) found.add(pkg);
+    }
+
+    private static boolean hasRaspNativeLib(File pkgDir) {
+        // 1. Extracted native libs (extractNativeLibs=true)
+        for (String abiDir : new String[]{"lib/arm64", "lib/arm"}) {
+            File dir = new File(pkgDir, abiDir);
+            if (!dir.isDirectory()) continue;
+            String[] libs = dir.list();
+            if (libs == null) continue;
+            for (String lib : libs) {
+                if (RootHidePolicy.isRaspLibName(lib)) return true;
+            }
+        }
+        // 2. Uncompressed / in-APK native libs (fast ZipFile central-directory O(1) lookup)
+        for (String apkName : RASP_APK_NAMES) {
+            File apk = new File(pkgDir, apkName);
+            if (!apk.isFile()) continue;
+            try (ZipFile zf = new ZipFile(apk)) {
+                for (String prefix : RASP_ABI_PREFIXES) {
+                    for (String lib : RootHidePolicy.RASP_LIB_NAMES) {
+                        if (zf.getEntry(prefix + lib) != null) return true;
+                    }
+                }
+            } catch (Throwable ignored) {
             }
         }
         return false;

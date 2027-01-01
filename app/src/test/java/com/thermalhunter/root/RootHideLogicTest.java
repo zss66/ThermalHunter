@@ -6,6 +6,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -14,6 +17,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -263,6 +268,167 @@ public class RootHideLogicTest {
         assertTrue(RootHide.shouldWarnZnEnforceDenylist(noKsu, "0"));
         assertFalse(RootHide.shouldWarnZnEnforceDenylist(noKsu, "1"));
         assertFalse(RootHide.shouldWarnZnEnforceDenylist(noKsu, null));
+    }
+
+    private static KsuModules.Module ksuMod(String id, boolean disabled) {
+        KsuModules.Module m = new KsuModules.Module();
+        m.id = id;
+        m.disabled = disabled;
+        return m;
+    }
+
+    @Test
+    public void isHmaActiveRequiresEnabledLspOrActiveKsuModuleAndIgnoresWorkSettingPro() {
+        LspModules.Result lspAvailEmpty = new LspModules.Result();
+        lspAvailEmpty.available = true;
+
+        // WorkSettingPro (com.byyoung.setting) is not HMA
+        assertFalse(RootHide.isHmaActive(
+                Collections.singleton("com.byyoung.setting"),
+                Collections.singletonList(ksuMod("WorkSettingPro", false)),
+                lspAvailEmpty));
+
+        // HMA installed but disabled in LSPosed -> NOT active
+        LspModules.Result lspDisabledHma = new LspModules.Result();
+        lspDisabledHma.available = true;
+        lspDisabledHma.modules.add(module("org.frknkrc44.hma_oss", false, "system"));
+        assertFalse(RootHide.isHmaActive(
+                Collections.singleton("org.frknkrc44.hma_oss"),
+                Collections.emptyList(),
+                lspDisabledHma));
+
+        // HMA installed AND enabled in LSPosed -> active
+        LspModules.Result lspEnabledHma = new LspModules.Result();
+        lspEnabledHma.available = true;
+        lspEnabledHma.modules.add(module("org.frknkrc44.hma_oss", true, "system"));
+        assertTrue(RootHide.isHmaActive(
+                Collections.singleton("org.frknkrc44.hma_oss"),
+                Collections.emptyList(),
+                lspEnabledHma));
+
+        // When LSPosed DB unavailable, installed HMA package falls back to active
+        LspModules.Result lspUnavailable = new LspModules.Result();
+        lspUnavailable.available = false;
+        assertTrue(RootHide.isHmaActive(
+                Collections.singleton("org.frknkrc44.hma_oss"),
+                Collections.emptyList(),
+                lspUnavailable));
+
+        // Active KSU HMA module -> active; disabled -> inactive
+        assertTrue(RootHide.isHmaActive(
+                Collections.emptySet(),
+                Collections.singletonList(ksuMod("hma_oss", false)),
+                lspAvailEmpty));
+        assertFalse(RootHide.isHmaActive(
+                Collections.emptySet(),
+                Collections.singletonList(ksuMod("hma_oss", true)),
+                lspAvailEmpty));
+    }
+
+    @Test
+    public void collectRecommendedTargetsFindsUnprotectedRaspAndFinancialApps() {
+        Set<String> installed = new LinkedHashSet<>(Arrays.asList(
+                "com.moreta.moretamobile",
+                "com.dogpay.app",
+                "com.icbc",
+                "com.example.newrasp",
+                "com.thermalhunter",
+                "me.weishu.kernelsu",
+                "com.example.game"
+        ));
+        Set<String> raspDetected = new LinkedHashSet<>(Arrays.asList(
+                "com.moreta.moretamobile",
+                "com.example.newrasp",
+                "me.weishu.kernelsu"
+        ));
+        Set<String> hidden = new LinkedHashSet<>(Arrays.asList(
+                "com.thermalhunter",
+                "me.weishu.kernelsu"
+        ));
+        Set<String> currentTargets = Collections.singleton("com.icbc");
+
+        Set<String> rec = RootHide.collectRecommendedTargets(installed, raspDetected, hidden, currentTargets);
+        assertEquals(
+                new LinkedHashSet<>(Arrays.asList(
+                        "com.dogpay.app",
+                        "com.example.newrasp",
+                        "com.moreta.moretamobile"
+                )),
+                rec
+        );
+    }
+
+    @Test
+    public void scanRaspPackagesInDirDetectsTalsecSplitApkAndSkipsProtected() throws Exception {
+        File tmpRoot = Files.createTempDirectory("th-rasp-scan-").toFile();
+        try {
+            File moretaDir = new File(tmpRoot, "~~rand1==/com.moreta.moretamobile-abc123==");
+            assertTrue(moretaDir.mkdirs());
+            createZip(new File(moretaDir, "split_config.arm64_v8a.apk"),
+                    "lib/arm64-v8a/libreactnative.so", "lib/arm64-v8a/libts.so");
+
+            File alreadyDir = new File(tmpRoot, "~~rand2==/com.already.bank-def456==");
+            assertTrue(alreadyDir.mkdirs());
+            createZip(new File(alreadyDir, "base.apk"), "lib/arm64-v8a/libbangcle_risk.so");
+
+            File normalDir = new File(tmpRoot, "~~rand3==/com.normal.app-ghi789==");
+            assertTrue(normalDir.mkdirs());
+            createZip(new File(normalDir, "base.apk"), "lib/arm64-v8a/libfoo.so");
+
+            File legacyDir = new File(tmpRoot, "com.legacy.wallet-1");
+            assertTrue(legacyDir.mkdirs());
+            File extractedLib = new File(legacyDir, "lib/arm64/libts.so");
+            assertTrue(extractedLib.getParentFile().mkdirs());
+            assertTrue(extractedLib.createNewFile());
+
+            Set<String> found = RootHide.scanRaspPackagesInDir(
+                    tmpRoot, Collections.singleton("com.already.bank"));
+            assertTrue(found.contains("com.moreta.moretamobile"));
+            assertTrue(found.contains("com.legacy.wallet"));
+            assertFalse(found.contains("com.already.bank"));
+            assertFalse(found.contains("com.normal.app"));
+        } finally {
+            deleteRec(tmpRoot);
+        }
+    }
+
+    @Test
+    public void checkAppListExposureWarnsWithOneTapFixWhenRecommendedTargetsUnprotected() throws Exception {
+        Set<String> targets = Collections.singleton("com.icbc");
+        Set<String> hidden = Collections.singleton("com.thermalhunter");
+        Set<String> sensitive = Collections.singleton("com.thermalhunter");
+        Set<String> rec = Collections.singleton("com.moreta.moretamobile");
+
+        JSONObject warn = RootHide.checkAppListExposure(
+                36, false, true, true, targets, hidden, sensitive, rec);
+        assertEquals("warn", warn.getString("level"));
+        assertEquals("HIDE_ADD_RECOMMENDED_TARGETS", warn.getString("fixAction"));
+        assertFalse(warn.getString("fixLabel").isEmpty());
+        assertTrue(warn.getString("detail").contains("com.moreta.moretamobile"));
+
+        JSONObject ok = RootHide.checkAppListExposure(
+                36, false, true, true, targets, hidden, sensitive, Collections.emptySet());
+        assertEquals("ok", ok.getString("level"));
+        assertEquals("", ok.getString("fixAction"));
+    }
+
+    private static void createZip(File out, String... entries) throws Exception {
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(out))) {
+            for (String e : entries) {
+                zos.putNextEntry(new ZipEntry(e));
+                zos.write(1);
+                zos.closeEntry();
+            }
+        }
+    }
+
+    private static void deleteRec(File f) {
+        if (f == null || !f.exists()) return;
+        File[] kids = f.listFiles();
+        if (kids != null) {
+            for (File k : kids) deleteRec(k);
+        }
+        f.delete();
     }
 
     private static Set<String> jsonArrayToSet(JSONArray arr) {

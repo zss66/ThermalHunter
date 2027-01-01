@@ -44,7 +44,7 @@ public final class RootHidePolicy {
     public static final Set<String> HMA_PKGS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
             "com.tsng.hidemyapplist",
             "org.frknkrc44.hma_oss",
-            "com.byyoung.setting"
+            "com.google.android.hmal"
     )));
 
     public static final Set<String> KNOWN_SENSITIVE_PKGS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
@@ -69,11 +69,15 @@ public final class RootHidePolicy {
             // HMA / HMAL
             "com.tsng.hidemyapplist",
             "org.frknkrc44.hma_oss",
+            "com.google.android.hmal",
+            // Root toolboxes / privilege helpers
             "com.byyoung.setting",
+            "com.naiwa.elevate",
             // Shizuku / Terminal / File & APK tools
             "moe.shizuku.privileged.api",
             "com.termux",
             "com.termux.api",
+            "com.android.adbkeyboard",
             "bin.mt.plus",
             "bin.mt.plus.canary",
             "com.gmail.heagoo.apkeditor",
@@ -96,6 +100,7 @@ public final class RootHidePolicy {
             "com.github.nrfr",
             "com.lerist.fakelocation",
             "com.rosan.installer.x",
+            "com.rezvorck.tiktokplugin",
             "app.morphe.manager",
             "dev.idroid.panel",
             "li.songe.gkd",
@@ -111,9 +116,63 @@ public final class RootHidePolicy {
             "com.nb4a.throne",
             "com.metacubex.clash.meta",
             "com.github.metacubex.clash.meta",
+            "com.devi766.diodos.meta",
             "com.reqable.android",
             "com.guoshi.httpcanary",
             "app.greyshirts.sslcapture"
+    )));
+
+    /** High-signal financial, payment, banking, and crypto wallet apps that commonly run anti-root/RASP checks. */
+    public static final Set<String> KNOWN_PROTECTED_PKGS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+            // Global & cross-border payment / fintech / crypto cards
+            "com.moreta.moretamobile",
+            "com.dogpay.app",
+            "money.infini.infiniapp",
+            "com.paypal.android.p2pmobile",
+            "com.revolut.revolut",
+            "com.transferwise.android",
+            "com.google.android.apps.walletnfcrel",
+            // Mainland China & HK banks / payment / e-CNY
+            "cn.gov.pbc.dcep",
+            "com.eg.android.AlipayGphone",
+            "com.unionpay",
+            "com.unionpay.tsmservice",
+            "com.android.bankabc",
+            "com.icbc",
+            "com.icbc.elife",
+            "cmb.pb",
+            "com.cmbchina.ccd.pluto.cmbActivity",
+            "com.ccb.longjiLife",
+            "com.chinamworld.bocmbci",
+            "com.chinamworld.main",
+            "com.citiccard.mobilebank",
+            "com.yitong.mbank.psbc",
+            "cn.com.shbank.mper",
+            "com.bochk.app.aos",
+            "com.airstarbank.mobilebanking",
+            "com.zhongan.ibank",
+            "com.octopuscards.nfc_reader",
+            "com.chinatelecom.bestpayclient",
+            "com.jd.jrapp",
+            "com.szt.pay",
+            "com.pingan.smt",
+            // Crypto exchanges & wallets
+            "com.binance.dev",
+            "com.bybit.app",
+            "com.okinc.okex.gp",
+            "io.metamask",
+            "com.wallet.crypto.trustapp",
+            "com.coinbase.android"
+    )));
+
+    /** High-precision dedicated RASP / anti-tamper native library basenames (Talsec freeRASP, Bangcle Risk, Promon, V-Key). */
+    public static final Set<String> RASP_LIB_NAMES = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+            "libts.so",
+            "libfreerasp.so",
+            "libbangcle_risk.so",
+            "libbangcle_risk00.so",
+            "libpromonshield.so",
+            "libvkey.so"
     )));
 
     public static final List<String> GOOGLE_PAY_TRICKY_ENTRIES = Collections.unmodifiableList(Arrays.asList(
@@ -376,6 +435,45 @@ public final class RootHidePolicy {
     /** Validates package names strictly to prevent shell/config/path injection. */
     public static boolean isSafePackageName(String pkg) {
         return pkg != null && SAFE_PKG_PATTERN.matcher(pkg).matches();
+    }
+
+    /** Returns true if {@code entryPath} has a basename matching a dedicated RASP native library. */
+    public static boolean isRaspLibName(String entryPath) {
+        if (entryPath == null || entryPath.isEmpty()) {
+            return false;
+        }
+        int slash = entryPath.lastIndexOf('/');
+        String base = slash >= 0 ? entryPath.substring(slash + 1) : entryPath;
+        return RASP_LIB_NAMES.contains(base);
+    }
+
+    /**
+     * Extracts the package name from an Android {@code /data/app} directory name
+     * (e.g. {@code com.moreta.moretamobile-kNXP2d7wb5PKgNycKnrLHA==} or {@code com.example.app-1}),
+     * correctly handling {@code -} characters inside Android's 24-character base64url suffix.
+     */
+    public static String parseAppDirPackageName(String dirName) {
+        if (dirName == null || dirName.isEmpty() || dirName.startsWith("~~")) {
+            return null;
+        }
+        String cand = null;
+        if (dirName.endsWith("==")) {
+            int modernDash = dirName.length() - 25;
+            if (modernDash > 0 && dirName.charAt(modernDash) == '-') {
+                cand = dirName.substring(0, modernDash);
+            }
+        }
+        if (cand == null) {
+            int dash = dirName.lastIndexOf('-');
+            if (dash <= 0) {
+                return null;
+            }
+            cand = dirName.substring(0, dash);
+        }
+        if (cand.startsWith("-") || cand.endsWith("-")) {
+            return null;
+        }
+        return isSafePackageName(cand) ? cand : null;
     }
 
     /** Parses {@code config.conf} safely, falling back to defaults for missing or invalid entries. */

@@ -485,6 +485,7 @@
     <string name="compat_enable_warn_title">確定啟用高風險相容修復？</string>
     <string name="compat_residue_warn">目前未掛載，但磁碟仍殘留 /data/local/tmp/thermalhunter_compat_enforce。清理後可消除該偵測痕跡。</string>
     <string name="hide_add_detected">一鍵補充 %1$d 個新偵測到的敏感套件</string>
+    <string name="hide_add_recommended_targets">一鍵保護 %1$d 個新偵測到的金融/風控應用</string>
     <string name="hide_applist_desc">在 system_server 內建輕量應用清單隱藏（Android 11+）</string>
     <string name="hide_applist_desc_api29">需要 Android 11+；Android 10 請使用 HMA-OSS</string>
     <string name="hide_applist_hma_warn">偵測到已啟用 HMA-OSS，建議僅保留一個應用清單隱藏方案，避免重複過濾。</string>
@@ -547,6 +548,7 @@
     <string name="r_diag_applist_no_targets">尚未新增受保護的應用</string>
     <string name="r_diag_applist_ok_builtin">內建隱藏生效中：對 %2$s 個應用隱藏 %1$s 個敏感套件</string>
     <string name="r_diag_applist_ok_hma">HMA-OSS 生效中（偵測到 %1$s 個敏感套件）</string>
+    <string name="r_diag_applist_unprotected">偵測到 %1$s 個金融/風控應用尚未加入受保護名單：%2$s</string>
     <string name="r_diag_applist_title">應用清單暴露檢查</string>
     <string name="r_diag_debug_exposed">已暴露的偵錯開關：%1$s</string>
     <string name="r_diag_debug_hidden">已對 %1$s 個受保護應用隱藏偵錯狀態</string>
@@ -599,6 +601,8 @@
     <string name="r_fix_selinux_hide">開啟 selinux_hide</string>
     <string name="r_fix_tricky_enable">啟用 TrickyStore</string>
     <string name="r_fix_tricky_sync">同步 target.txt</string>
+    <string name="r_fix_protect_recommended">一鍵加入保護</string>
+    <string name="r_fix_vpn_hide">前往設定 VPN 隱身</string>
     <string name="r_hide_bad_payload">設定資料無效</string>
     <string name="r_hide_bad_zip">模組安裝包路徑無效</string>
     <string name="r_hide_compat_cleaned">已卸載相容修復掛載並清理殘留檔案</string>
@@ -619,6 +623,7 @@
     <string name="r_hide_resetprop_missing">未找到 resetprop 工具</string>
     <string name="r_hide_tricky_missing">未找到 /data/adb/tricky_store 目錄</string>
     <string name="r_hide_tricky_synced">已同步 TrickyStore target.txt（新增 %1$s 條）</string>
+    <string name="r_hide_recommended_added">已將 %1$s 個應用加入受保護名單（重啟對應應用生效）</string>
     <string name="r_hide_unknown_cmd">未知的 Root 隱身命令：%1$s</string>
     <string name="r_soft_rebooting">正在熱重啟系統框架…</string>
     <string name="soft_reboot">熱重啟</string>

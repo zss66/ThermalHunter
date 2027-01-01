@@ -485,6 +485,7 @@
     <string name="compat_enable_warn_title">Включить рискованное исправление?</string>
     <string name="compat_residue_warn">Монтирование не активно, но файл /data/local/tmp/thermalhunter_compat_enforce остался. Рекомендуется удалить его.</string>
     <string name="hide_add_detected">Добавить найденные чувствительные пакеты (%1$d)</string>
+    <string name="hide_add_recommended_targets">Защитить найденные фин./RASP приложения (%1$d)</string>
     <string name="hide_applist_desc">Встроенный облегчённый HMA в system_server (Android 11+)</string>
     <string name="hide_applist_desc_api29">Требуется Android 11+ (на Android 10 используйте HMA-OSS)</string>
     <string name="hide_applist_hma_warn">HMA-OSS уже активен. Оставьте включённым только один фильтр списка приложений.</string>
@@ -547,6 +548,7 @@
     <string name="r_diag_applist_no_targets">Защищаемые приложения ещё не выбраны</string>
     <string name="r_diag_applist_ok_builtin">Встроенное скрытие: %1$s пакетов скрыто от %2$s прилож.</string>
     <string name="r_diag_applist_ok_hma">HMA-OSS активен (найдено чувствительных пакетов: %1$s)</string>
+    <string name="r_diag_applist_unprotected">Найдены незащищённые фин./RASP прилож. (%1$s): %2$s</string>
     <string name="r_diag_applist_title">Видимость списка приложений</string>
     <string name="r_diag_debug_exposed">Открытые настройки: %1$s</string>
     <string name="r_diag_debug_hidden">Скрыто от защищаемых приложений: %1$s</string>
@@ -599,6 +601,8 @@
     <string name="r_fix_selinux_hide">Включить selinux_hide</string>
     <string name="r_fix_tricky_enable">Включить TrickyStore</string>
     <string name="r_fix_tricky_sync">Синхр. target.txt</string>
+    <string name="r_fix_protect_recommended">Добавить в защиту</string>
+    <string name="r_fix_vpn_hide">Настроить скрытие VPN</string>
     <string name="r_hide_bad_payload">Некорректные данные конфигурации</string>
     <string name="r_hide_bad_zip">Недопустимый путь к архиву модуля</string>
     <string name="r_hide_compat_cleaned">CompatFix размонтирован, остатки удалены</string>
@@ -619,6 +623,7 @@
     <string name="r_hide_resetprop_missing">Утилита resetprop не найдена</string>
     <string name="r_hide_tricky_missing">Каталог /data/adb/tricky_store не найден</string>
     <string name="r_hide_tricky_synced">Синхронизирован target.txt (+%1$s)</string>
+    <string name="r_hide_recommended_added">Добавлено в защиту: %1$s прилож. (перезапустите их)</string>
     <string name="r_hide_unknown_cmd">Неизвестная команда скрытия: %1$s</string>
     <string name="r_soft_rebooting">Горячая перезагрузка фреймворка…</string>
     <string name="soft_reboot">Горячая перезагрузка</string>

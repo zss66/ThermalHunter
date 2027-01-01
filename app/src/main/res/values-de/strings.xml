@@ -485,6 +485,7 @@
     <string name="compat_enable_warn_title">Risikoreiche Kompatibilitätskorrektur aktivieren?</string>
     <string name="compat_residue_warn">Der Mount ist inaktiv, aber /data/local/tmp/thermalhunter_compat_enforce existiert noch. Bitte entfernen.</string>
     <string name="hide_add_detected">%1$d neu erkannte sensible Pakete hinzufügen</string>
+    <string name="hide_add_recommended_targets">%1$d erkannte Finanz-/RASP-Apps schützen</string>
     <string name="hide_applist_desc">Integriertes Lite-HMA in system_server (Android 11+)</string>
     <string name="hide_applist_desc_api29">Erfordert Android 11+ (unter Android 10 HMA-OSS nutzen)</string>
     <string name="hide_applist_hma_warn">HMA-OSS ist bereits aktiv. Bitte nur eine Listen-Tarnung aktivieren.</string>
@@ -547,6 +548,7 @@
     <string name="r_diag_applist_no_targets">Noch keine geschützten Apps ausgewählt</string>
     <string name="r_diag_applist_ok_builtin">Integrierte Tarnung: %1$s Pakete vor %2$s Apps versteckt</string>
     <string name="r_diag_applist_ok_hma">HMA-OSS aktiv (%1$s sensible Pakete erkannt)</string>
+    <string name="r_diag_applist_unprotected">%1$s Finanz-/RASP-Apps fehlen in der Schutzliste: %2$s</string>
     <string name="r_diag_applist_title">App-Listen-Sichtbarkeit</string>
     <string name="r_diag_debug_exposed">Sichtbare Einstellungen: %1$s</string>
     <string name="r_diag_debug_hidden">Vor %1$s geschützten Apps versteckt</string>
@@ -599,6 +601,8 @@
     <string name="r_fix_selinux_hide">selinux_hide aktivieren</string>
     <string name="r_fix_tricky_enable">TrickyStore aktivieren</string>
     <string name="r_fix_tricky_sync">target.txt abgleichen</string>
+    <string name="r_fix_protect_recommended">Alle schützen</string>
+    <string name="r_fix_vpn_hide">VPN-Tarnung öffnen</string>
     <string name="r_hide_bad_payload">Ungültige Konfigurationsdaten</string>
     <string name="r_hide_bad_zip">Ungültiger Pfad zum Modulpaket</string>
     <string name="r_hide_compat_cleaned">CompatFix ausgehängt und Reste entfernt</string>
@@ -619,6 +623,7 @@
     <string name="r_hide_resetprop_missing">resetprop nicht gefunden</string>
     <string name="r_hide_tricky_missing">Verzeichnis /data/adb/tricky_store nicht gefunden</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt synchronisiert (+%1$s)</string>
+    <string name="r_hide_recommended_added">%1$s Apps zur Schutzliste hinzugefügt (Apps neu starten)</string>
     <string name="r_hide_unknown_cmd">Unbekannter Tarn-Befehl: %1$s</string>
     <string name="r_soft_rebooting">System-Framework wird neu gestartet…</string>
     <string name="soft_reboot">Hot-Reboot</string>

@@ -485,6 +485,7 @@
     <string name="compat_enable_warn_title">Enable high-risk compat fix?</string>
     <string name="compat_residue_warn">Residue file /data/local/tmp/thermalhunter_compat_enforce is still on disk even though the mount is inactive. Cleaning it removes this root/compat signal.</string>
     <string name="hide_add_detected">Add %1$d newly detected sensitive packages</string>
+    <string name="hide_add_recommended_targets">Protect %1$d detected financial/RASP apps</string>
     <string name="hide_applist_desc">Built-in lightweight HMA inside system_server (Android 11+)</string>
     <string name="hide_applist_desc_api29">Requires Android 11+; use HMA-OSS on Android 10</string>
     <string name="hide_applist_hma_warn">HMA-OSS is already active. Enable only one app-list hider to avoid redundant filtering.</string>
@@ -547,6 +548,7 @@
     <string name="r_diag_applist_no_targets">No protected apps selected yet</string>
     <string name="r_diag_applist_ok_builtin">Built-in hiding active: %1$s packages hidden from %2$s apps</string>
     <string name="r_diag_applist_ok_hma">HMA-OSS active (%1$s sensitive packages detected)</string>
+    <string name="r_diag_applist_unprotected">%1$s financial/RASP apps are not in protected list: %2$s</string>
     <string name="r_diag_applist_title">App list exposure</string>
     <string name="r_diag_debug_exposed">Exposed settings: %1$s</string>
     <string name="r_diag_debug_hidden">Hidden from %1$s protected apps</string>
@@ -599,6 +601,8 @@
     <string name="r_fix_selinux_hide">Enable selinux_hide</string>
     <string name="r_fix_tricky_enable">Enable TrickyStore</string>
     <string name="r_fix_tricky_sync">Sync target.txt</string>
+    <string name="r_fix_protect_recommended">Protect detected apps</string>
+    <string name="r_fix_vpn_hide">Open VPN Hide</string>
     <string name="r_hide_bad_payload">Invalid configuration payload</string>
     <string name="r_hide_bad_zip">Invalid module archive path</string>
     <string name="r_hide_compat_cleaned">CompatFix unmounted and residue removed</string>
@@ -619,6 +623,7 @@
     <string name="r_hide_resetprop_missing">resetprop binary not found</string>
     <string name="r_hide_tricky_missing">/data/adb/tricky_store directory not found</string>
     <string name="r_hide_tricky_synced">Synced TrickyStore target.txt (+%1$s entries)</string>
+    <string name="r_hide_recommended_added">Added %1$s apps to protected list (restart those apps to apply)</string>
     <string name="r_hide_unknown_cmd">Unknown root-hide command: %1$s</string>
     <string name="r_soft_rebooting">Hot rebooting system framework…</string>
     <string name="soft_reboot">Hot reboot</string>
