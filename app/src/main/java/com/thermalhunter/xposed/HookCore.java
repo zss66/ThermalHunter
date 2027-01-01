@@ -90,6 +90,7 @@ final class HookCore {
             hookConnectivityHide(cl);
             hookScreenshotUnlock(cl);
             hookAppListHide(cl);
+            hookAccessibilityHide(cl);
             hookSettingsDebugHide(cl);
             return;
         }
@@ -960,6 +961,189 @@ final class HookCore {
         return -1;
     }
 
+    // ---------------------------------------------------------------- 无障碍服务隐身 (system_server)
+
+    private static final long STATE_FLAG_ACCESSIBILITY_ENABLED = 1L;
+
+    /**
+     * 在 system_server 层向受保护目标隐藏 hiddenPkgs 对应的无障碍服务（例如 GKD）：
+     *   - getEnabledAccessibilityServiceList -> 返回过滤后的新 List（不修改原集合）
+     *   - getInstalledAccessibilityServiceList -> 返回过滤后的新 ParceledListSlice / List
+     *   - addClient -> 若所有已启用无障碍服务均在 hiddenPkgs 中，清除 STATE_FLAG_ACCESSIBILITY_ENABLED 位
+     * 任何异常均吞掉，绝不影响 system_server。
+     */
+    private static void hookAccessibilityHide(ClassLoader cl) {
+        try {
+            Class<?> ams = XposedBackend.findClassIfExists(
+                    "com.android.server.accessibility.AccessibilityManagerService", cl);
+            if (ams == null) {
+                sBackend.log(TAG + "a11y-hide: AccessibilityManagerService not found");
+                return;
+            }
+            XposedBackend.Callback listFilter = new XposedBackend.Callback() {
+                @Override
+                public void after(XposedBackend.Call param) {
+                    try {
+                        if (param.getThrowable() != null) return;
+                        int callingUid = Binder.getCallingUid();
+                        if (callingUid < 10000) return;
+                        Object res = param.getResult();
+                        if (res == null) return;
+                        Object filtered = filterAccessibilityServiceResult(res, callingUid, rootHideState());
+                        if (filtered != res) param.setResult(filtered);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
+            int u1 = XposedBackend.hookAllMethods(sBackend, ams, "getEnabledAccessibilityServiceList", listFilter);
+            int u2 = XposedBackend.hookAllMethods(sBackend, ams, "getInstalledAccessibilityServiceList", listFilter);
+            int u3 = XposedBackend.hookAllMethods(sBackend, ams, "addClient", new XposedBackend.Callback() {
+                @Override
+                public void after(XposedBackend.Call param) {
+                    try {
+                        if (param.getThrowable() != null) return;
+                        int callingUid = Binder.getCallingUid();
+                        if (callingUid < 10000) return;
+                        Object res = param.getResult();
+                        if (!(res instanceof Long)) return;
+                        long rawState = (Long) res;
+                        if ((rawState & STATE_FLAG_ACCESSIBILITY_ENABLED) == 0L) return;
+                        RootHideState st = rootHideState();
+                        if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()
+                                || !st.targetAppIds.contains(callingUid % 100000)) {
+                            return;
+                        }
+                        int userId = (param.args.length >= 2 && param.args[1] instanceof Integer)
+                                ? (Integer) param.args[1]
+                                : (callingUid / 100000);
+                        List<?> enabledServices = queryLiveEnabledAccessibilityServices(param.thisObject, userId);
+                        long masked = maskAccessibilityClientState(rawState, enabledServices, callingUid, st);
+                        if (masked != rawState) param.setResult(masked);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            sBackend.log(TAG + "a11y-hide hooks enabled=" + u1 + " installed=" + u2 + " client=" + u3);
+        } catch (Throwable t) {
+            sBackend.log(TAG + "a11y-hide hook failed: " + t);
+        }
+    }
+
+    private static List<?> queryLiveEnabledAccessibilityServices(Object amsInstance, int userId) {
+        if (amsInstance == null) return null;
+        long token = Binder.clearCallingIdentity();
+        try {
+            Object res = XposedBackend.callMethod(amsInstance, "getEnabledAccessibilityServiceList", -1, userId);
+            return res instanceof List ? (List<?>) res : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
+    static Object filterAccessibilityServiceResult(Object result, int callingUid, RootHideState st) {
+        if (result == null || callingUid < 10000 || st == null
+                || !st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()
+                || !st.targetAppIds.contains(callingUid % 100000)) {
+            return result;
+        }
+        if (result instanceof List) {
+            List<?> orig = (List<?>) result;
+            List<Object> filtered = filterAccessibilityList(orig, callingUid, st);
+            return filtered != null ? filtered : result;
+        }
+        if (result.getClass().getSimpleName().contains("ParceledListSlice")) {
+            try {
+                Object listObj = XposedBackend.callMethod(result, "getList");
+                if (!(listObj instanceof List)) return result;
+                List<?> orig = (List<?>) listObj;
+                List<Object> filtered = filterAccessibilityList(orig, callingUid, st);
+                if (filtered == null) return result;
+                return result.getClass().getConstructor(List.class).newInstance(filtered);
+            } catch (Throwable ignored) {
+                return result;
+            }
+        }
+        return result;
+    }
+
+    private static List<Object> filterAccessibilityList(List<?> orig, int callingUid, RootHideState st) {
+        if (orig == null || orig.isEmpty()) return null;
+        List<Object> kept = null;
+        int n = orig.size();
+        for (int i = 0; i < n; i++) {
+            Object item = orig.get(i);
+            String pkg = extractAccessibilityServicePackage(item);
+            String id = extractAccessibilityServiceId(item);
+            boolean hide = RootHidePolicy.shouldHideAccessibilityService(
+                    st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs, pkg, id);
+            if (hide) {
+                if (kept == null) {
+                    kept = new ArrayList<>(n);
+                    for (int j = 0; j < i; j++) kept.add(orig.get(j));
+                }
+            } else if (kept != null) {
+                kept.add(item);
+            }
+        }
+        return kept;
+    }
+
+    static long maskAccessibilityClientState(
+            long clientState, List<?> enabledServices, int callingUid, RootHideState st) {
+        if ((clientState & STATE_FLAG_ACCESSIBILITY_ENABLED) == 0L
+                || enabledServices == null || enabledServices.isEmpty()
+                || callingUid < 10000 || st == null
+                || !st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()
+                || !st.targetAppIds.contains(callingUid % 100000)) {
+            return clientState;
+        }
+        for (Object item : enabledServices) {
+            String pkg = extractAccessibilityServicePackage(item);
+            String id = extractAccessibilityServiceId(item);
+            if (!RootHidePolicy.shouldHideAccessibilityService(
+                    st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs, pkg, id)) {
+                return clientState;
+            }
+        }
+        return clientState & ~STATE_FLAG_ACCESSIBILITY_ENABLED;
+    }
+
+    private static String extractAccessibilityServicePackage(Object info) {
+        if (info == null) return null;
+        try {
+            Object ri = XposedBackend.callMethod(info, "getResolveInfo");
+            if (ri != null) {
+                Object si = XposedBackend.getObjectField(ri, "serviceInfo");
+                if (si != null) {
+                    Object pkg = XposedBackend.getObjectField(si, "packageName");
+                    if (pkg instanceof String && !((String) pkg).isEmpty()) return (String) pkg;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Object cn = XposedBackend.callMethod(info, "getComponentName");
+            if (cn != null) {
+                Object pkg = XposedBackend.callMethod(cn, "getPackageName");
+                if (pkg instanceof String && !((String) pkg).isEmpty()) return (String) pkg;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String extractAccessibilityServiceId(Object info) {
+        if (info == null) return null;
+        try {
+            Object id = XposedBackend.callMethod(info, "getId");
+            if (id instanceof String && !((String) id).isEmpty()) return (String) id;
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     // ---------------------------------------------------------------- ADB / 开发者选项隐身
 
     private static void hookSettingsDebugHide(ClassLoader cl) {
@@ -1002,6 +1186,38 @@ final class HookCore {
                                     } catch (Throwable ignored) {
                                     }
                                 }
+
+                                @Override
+                                public void after(XposedBackend.Call param) {
+                                    try {
+                                        if (param.getThrowable() != null) return;
+                                        int callingUid = Binder.getCallingUid();
+                                        if (callingUid < 10000) return;
+                                        Object methodObj = param.args[1];
+                                        Object argObj = param.args[2];
+                                        if (!"GET_secure".equals(methodObj)
+                                                || !isAccessibilitySettingKey(argObj)
+                                                || !isSettingsProvider(param.thisObject)) {
+                                            return;
+                                        }
+                                        RootHideState st = rootHideState();
+                                        if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()
+                                                || !st.targetAppIds.contains(callingUid % 100000)) {
+                                            return;
+                                        }
+                                        Object res = param.getResult();
+                                        if (!(res instanceof Bundle)) return;
+                                        String orig = ((Bundle) res).getString("value");
+                                        String filtered = filterSettingsAccessibilityValue(
+                                                param.thisObject, callingUid, st, (String) argObj, orig);
+                                        if (filtered != null && !filtered.equals(orig)) {
+                                            Bundle b = new Bundle();
+                                            b.putString("value", filtered);
+                                            param.setResult(b);
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
                             });
                     cpCall = 1;
                 } catch (Throwable t) {
@@ -1034,6 +1250,48 @@ final class HookCore {
                                         String[] proj = param.args[1] instanceof String[]
                                                 ? (String[]) param.args[1] : null;
                                         param.setResult(buildSettingsCursor(proj, key, spoofed));
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+
+                                @Override
+                                public void after(XposedBackend.Call param) {
+                                    try {
+                                        if (param.getThrowable() != null) return;
+                                        int callingUid = Binder.getCallingUid();
+                                        if (callingUid < 10000) return;
+                                        Object uriObj = param.args[0];
+                                        if (!(uriObj instanceof Uri)) return;
+                                        Uri uri = (Uri) uriObj;
+                                        if (!"settings".equals(uri.getAuthority())) return;
+                                        List<String> segs = uri.getPathSegments();
+                                        if (segs == null || segs.size() != 2
+                                                || !"secure".equals(segs.get(0))
+                                                || !isAccessibilitySettingKey(segs.get(1))
+                                                || !isSettingsProvider(param.thisObject)) {
+                                            return;
+                                        }
+                                        RootHideState st = rootHideState();
+                                        if (!st.appListHide || st.targetAppIds.isEmpty() || st.hiddenPkgs.isEmpty()
+                                                || !st.targetAppIds.contains(callingUid % 100000)) {
+                                            return;
+                                        }
+                                        Object res = param.getResult();
+                                        if (!(res instanceof Cursor)) return;
+                                        String key = segs.get(1);
+                                        String orig = readCursorValue((Cursor) res);
+                                        String filtered = filterSettingsAccessibilityValue(
+                                                param.thisObject, callingUid, st, key, orig);
+                                        if (filtered != null && !filtered.equals(orig)) {
+                                            try {
+                                                Cursor c = (Cursor) res;
+                                                if (!c.isClosed()) c.close();
+                                            } catch (Throwable ignored) {
+                                            }
+                                            String[] proj = param.args[1] instanceof String[]
+                                                    ? (String[]) param.args[1] : null;
+                                            param.setResult(buildSettingsCursor(proj, key, filtered));
+                                        }
                                     } catch (Throwable ignored) {
                                     }
                                 }
@@ -1146,6 +1404,61 @@ final class HookCore {
     private static String settingsTableFromCallMethod(String method) {
         if ("GET_global".equals(method)) return "global";
         if ("GET_secure".equals(method)) return "secure";
+        return null;
+    }
+
+    private static boolean isAccessibilitySettingKey(Object key) {
+        return "enabled_accessibility_services".equals(key) || "accessibility_enabled".equals(key);
+    }
+
+    private static String readCursorValue(Cursor c) {
+        if (c == null || c.isClosed()) return null;
+        int origPos = c.getPosition();
+        try {
+            if (!c.moveToFirst()) return null;
+            int idx = c.getColumnIndex("value");
+            if (idx < 0) idx = c.getColumnCount() == 1 ? 0 : -1;
+            return idx >= 0 ? c.getString(idx) : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try {
+                c.moveToPosition(origPos);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String filterSettingsAccessibilityValue(
+            Object provider, int callingUid, RootHideState st, String key, String orig) {
+        if ("enabled_accessibility_services".equals(key)) {
+            return RootHidePolicy.filterEnabledAccessibilityServices(
+                    st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs, orig);
+        }
+        if ("accessibility_enabled".equals(key) && "1".equals(orig)) {
+            String raw = readRawEnabledAccessibilityServices(provider);
+            if (RootHidePolicy.shouldSpoofAccessibilityDisabled(
+                    st.appListHide, callingUid, st.targetAppIds, st.hiddenPkgs, raw)) {
+                return "0";
+            }
+        }
+        return orig;
+    }
+
+    private static String readRawEnabledAccessibilityServices(Object provider) {
+        if (provider == null) return null;
+        long token = Binder.clearCallingIdentity();
+        try {
+            Object ctx = XposedBackend.callMethod(provider, "getContext");
+            if (ctx instanceof android.content.Context) {
+                return android.provider.Settings.Secure.getString(
+                        ((android.content.Context) ctx).getContentResolver(),
+                        "enabled_accessibility_services");
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
         return null;
     }
 

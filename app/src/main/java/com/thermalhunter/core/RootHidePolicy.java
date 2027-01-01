@@ -126,6 +126,7 @@ public final class RootHidePolicy {
     public static final Set<String> KNOWN_PROTECTED_PKGS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
             // Global & cross-border payment / fintech / crypto cards
             "com.moreta.moretamobile",
+            "vnpay.smartacccount",
             "com.dogpay.app",
             "money.infini.infiniapp",
             "com.paypal.android.p2pmobile",
@@ -165,14 +166,18 @@ public final class RootHidePolicy {
             "com.coinbase.android"
     )));
 
-    /** High-precision dedicated RASP / anti-tamper native library basenames (Talsec freeRASP, Bangcle Risk, Promon, V-Key). */
+    /** High-precision dedicated RASP / anti-tamper native library basenames (Talsec freeRASP, DexProtector, VNPay RASP, Bangcle Risk, Promon, V-Key). */
     public static final Set<String> RASP_LIB_NAMES = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
             "libts.so",
             "libfreerasp.so",
             "libbangcle_risk.so",
             "libbangcle_risk00.so",
             "libpromonshield.so",
-            "libvkey.so"
+            "libvkey.so",
+            "libdexprotector.so",
+            "libvns.so",
+            "libsecx.so",
+            "libsandboxMonitor.so"
     )));
 
     public static final List<String> GOOGLE_PAY_TRICKY_ENTRIES = Collections.unmodifiableList(Arrays.asList(
@@ -416,6 +421,102 @@ public final class RootHidePolicy {
             }
         }
         return null;
+    }
+
+    /** Extracts the package name from a flattened component ID such as {@code pkg/cls}. */
+    public static String extractComponentPackageName(String componentId) {
+        if (componentId == null || componentId.isEmpty()) {
+            return null;
+        }
+        int slash = componentId.indexOf('/');
+        if (slash <= 0) {
+            return null;
+        }
+        String pkg = componentId.substring(0, slash).trim();
+        return pkg.isEmpty() ? null : pkg;
+    }
+
+    /**
+     * Filters hidden packages out of colon-separated {@code Settings.Secure.enabled_accessibility_services}
+     * for protected target callers, leaving non-hidden and core system services intact.
+     */
+    public static String filterEnabledAccessibilityServices(
+            boolean enabled,
+            int callingUid,
+            Set<Integer> targetAppIds,
+            Set<String> hiddenPkgs,
+            String rawSetting) {
+        if (rawSetting == null || rawSetting.isEmpty()
+                || !isTargetCaller(enabled, callingUid, targetAppIds, hiddenPkgs)) {
+            return rawSetting;
+        }
+        String[] parts = rawSetting.split(":");
+        StringBuilder kept = null;
+        boolean strippedAny = false;
+        for (int i = 0; i < parts.length; i++) {
+            String entry = parts[i];
+            if (entry.isEmpty()) continue;
+            String pkg = extractComponentPackageName(entry);
+            boolean hide = pkg != null && !isCoreSystemPkg(pkg) && hiddenPkgs.contains(pkg);
+            if (hide) {
+                if (!strippedAny) {
+                    strippedAny = true;
+                    kept = new StringBuilder();
+                    for (int j = 0; j < i; j++) {
+                        if (parts[j].isEmpty()) continue;
+                        if (kept.length() > 0) kept.append(':');
+                        kept.append(parts[j]);
+                    }
+                }
+            } else if (strippedAny) {
+                if (kept.length() > 0) kept.append(':');
+                kept.append(entry);
+            }
+        }
+        return strippedAny ? kept.toString() : rawSetting;
+    }
+
+    /**
+     * Returns true when {@code accessibility_enabled} should be spoofed to {@code "0"} for
+     * {@code callingUid}: i.e., there are enabled services, and EVERY one of them is hidden.
+     */
+    public static boolean shouldSpoofAccessibilityDisabled(
+            boolean enabled,
+            int callingUid,
+            Set<Integer> targetAppIds,
+            Set<String> hiddenPkgs,
+            String rawEnabledServices) {
+        if (rawEnabledServices == null || rawEnabledServices.trim().isEmpty()
+                || !isTargetCaller(enabled, callingUid, targetAppIds, hiddenPkgs)) {
+            return false;
+        }
+        boolean hasAnyEntry = false;
+        for (String part : rawEnabledServices.split(":")) {
+            if (!part.trim().isEmpty()) {
+                hasAnyEntry = true;
+                break;
+            }
+        }
+        if (!hasAnyEntry) {
+            return false;
+        }
+        String filtered = filterEnabledAccessibilityServices(
+                enabled, callingUid, targetAppIds, hiddenPkgs, rawEnabledServices);
+        return filtered.isEmpty();
+    }
+
+    /** Returns true when an AccessibilityServiceInfo should be hidden from {@code callingUid}. */
+    public static boolean shouldHideAccessibilityService(
+            boolean enabled,
+            int callingUid,
+            Set<Integer> targetAppIds,
+            Set<String> hiddenPkgs,
+            String servicePkg,
+            String serviceId) {
+        String pkg = (servicePkg != null && !servicePkg.isEmpty())
+                ? servicePkg
+                : extractComponentPackageName(serviceId);
+        return shouldFilterPackage(enabled, callingUid, targetAppIds, hiddenPkgs, pkg, -1);
     }
 
     /** Returns true if {@code iface} matches a known VPN/tunnel interface prefix. */

@@ -368,6 +368,7 @@ public class RootHidePolicyTest {
     @Test
     public void knownProtectedPkgsIncludesMoretaPayAndFinancialApps() {
         assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.moreta.moretamobile"));
+        assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("vnpay.smartacccount"));
         assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.dogpay.app"));
         assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("money.infini.infiniapp"));
         assertTrue(RootHidePolicy.KNOWN_PROTECTED_PKGS.contains("com.eg.android.AlipayGphone"));
@@ -395,6 +396,10 @@ public class RootHidePolicyTest {
         assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libbangcle_risk00.so"));
         assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libpromonshield.so"));
         assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libvkey.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libdexprotector.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libvns.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libsecx.so"));
+        assertTrue(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libsandboxMonitor.so"));
 
         assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libts_multiplatform.so"));
         assertFalse(RootHidePolicy.isRaspLibName("lib/arm64-v8a/libtsmsc.so"));
@@ -506,5 +511,85 @@ public class RootHidePolicyTest {
         assertNull(RootHidePolicy.findExpiredKeyboxCertDate(null, afterExpiry));
         assertNull(RootHidePolicy.findExpiredKeyboxCertDate("", afterExpiry));
         assertNull(RootHidePolicy.findExpiredKeyboxCertDate("<Keybox>bad</Keybox>", afterExpiry));
+    }
+
+    @Test
+    public void extractComponentPackageNameParsesAccessibilityIds() {
+        assertEquals(
+                "li.songe.gkd",
+                RootHidePolicy.extractComponentPackageName(
+                        "li.songe.gkd/com.google.android.accessibility.selecttospeak.SelectToSpeakServicePrivileged")
+        );
+        assertEquals("com.example.tool", RootHidePolicy.extractComponentPackageName("com.example.tool/.MyService"));
+        assertNull(RootHidePolicy.extractComponentPackageName("no_slash_here"));
+        assertNull(RootHidePolicy.extractComponentPackageName("/.LeadingSlash"));
+        assertNull(RootHidePolicy.extractComponentPackageName(""));
+        assertNull(RootHidePolicy.extractComponentPackageName(null));
+    }
+
+    @Test
+    public void filterEnabledAccessibilityServicesStripsHiddenPackagesOnlyForTargets() {
+        Set<Integer> targets = Collections.singleton(10577);
+        Set<String> hidden = new HashSet<>(Arrays.asList("li.songe.gkd", "com.thermalhunter", "android"));
+        String gkdOnly = "li.songe.gkd/com.google.android.accessibility.selecttospeak.SelectToSpeakServicePrivileged";
+        String mixed = "com.google.android.marvin.talkback/.TalkBackService:" + gkdOnly + ":android/.SysSvc";
+
+        // Target caller (including multi-user) -> strips GKD
+        assertEquals("", RootHidePolicy.filterEnabledAccessibilityServices(true, 10577, targets, hidden, gkdOnly));
+        assertEquals("", RootHidePolicy.filterEnabledAccessibilityServices(true, 110577, targets, hidden, gkdOnly));
+        assertEquals(
+                "com.google.android.marvin.talkback/.TalkBackService:android/.SysSvc",
+                RootHidePolicy.filterEnabledAccessibilityServices(true, 10577, targets, hidden, mixed)
+        );
+
+        // Non-target, system caller, or disabled -> untouched
+        assertEquals(gkdOnly, RootHidePolicy.filterEnabledAccessibilityServices(true, 10999, targets, hidden, gkdOnly));
+        assertEquals(gkdOnly, RootHidePolicy.filterEnabledAccessibilityServices(true, 1000, targets, hidden, gkdOnly));
+        assertEquals(gkdOnly, RootHidePolicy.filterEnabledAccessibilityServices(false, 10577, targets, hidden, gkdOnly));
+
+        // Clean list with no hidden packages -> untouched
+        String talkbackOnly = "com.google.android.marvin.talkback/.TalkBackService";
+        assertEquals(talkbackOnly, RootHidePolicy.filterEnabledAccessibilityServices(true, 10577, targets, hidden, talkbackOnly));
+    }
+
+    @Test
+    public void shouldSpoofAccessibilityDisabledOnlyWhenAllEnabledServicesAreHidden() {
+        Set<Integer> targets = Collections.singleton(10577);
+        Set<String> hidden = Collections.singleton("li.songe.gkd");
+        String gkdOnly = "li.songe.gkd/com.google.android.accessibility.selecttospeak.SelectToSpeakServicePrivileged";
+        String mixed = "com.google.android.marvin.talkback/.TalkBackService:" + gkdOnly;
+
+        assertTrue(RootHidePolicy.shouldSpoofAccessibilityDisabled(true, 10577, targets, hidden, gkdOnly));
+        assertTrue(RootHidePolicy.shouldSpoofAccessibilityDisabled(true, 110577, targets, hidden, gkdOnly));
+
+        // TalkBack still enabled -> do NOT spoof disabled
+        assertFalse(RootHidePolicy.shouldSpoofAccessibilityDisabled(true, 10577, targets, hidden, mixed));
+        // Empty / null / guards -> false
+        assertFalse(RootHidePolicy.shouldSpoofAccessibilityDisabled(true, 10577, targets, hidden, ""));
+        assertFalse(RootHidePolicy.shouldSpoofAccessibilityDisabled(true, 10577, targets, hidden, null));
+        assertFalse(RootHidePolicy.shouldSpoofAccessibilityDisabled(false, 10577, targets, hidden, gkdOnly));
+        assertFalse(RootHidePolicy.shouldSpoofAccessibilityDisabled(true, 1000, targets, hidden, gkdOnly));
+        assertFalse(RootHidePolicy.shouldSpoofAccessibilityDisabled(true, 10999, targets, hidden, gkdOnly));
+    }
+
+    @Test
+    public void shouldHideAccessibilityServiceMatchesByPackageOrId() {
+        Set<Integer> targets = Collections.singleton(10577);
+        Set<String> hidden = new HashSet<>(Arrays.asList("li.songe.gkd", "android"));
+
+        assertTrue(RootHidePolicy.shouldHideAccessibilityService(
+                true, 10577, targets, hidden, "li.songe.gkd", null));
+        assertTrue(RootHidePolicy.shouldHideAccessibilityService(
+                true, 10577, targets, hidden, null, "li.songe.gkd/.SelectToSpeakServicePrivileged"));
+        assertFalse(RootHidePolicy.shouldHideAccessibilityService(
+                true, 10577, targets, hidden, "com.google.android.marvin.talkback", "com.google.android.marvin.talkback/.TalkBack"));
+        assertFalse(RootHidePolicy.shouldHideAccessibilityService(
+                true, 10577, targets, hidden, "android", "android/.Sys"));
+        assertFalse(RootHidePolicy.shouldHideAccessibilityService(
+                true, 1000, targets, hidden, "li.songe.gkd", "li.songe.gkd/.Svc"));
+        assertFalse(RootHidePolicy.shouldHideAccessibilityService(
+                true, 10999, targets, hidden, "li.songe.gkd", "li.songe.gkd/.Svc"));
+        assertFalse(RootHidePolicy.shouldHideAccessibilityService(
+                false, 10577, targets, hidden, "li.songe.gkd", "li.songe.gkd/.Svc"));
     }
 }

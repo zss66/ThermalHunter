@@ -367,6 +367,11 @@ public class RootHideLogicTest {
             createZip(new File(moretaDir, "split_config.arm64_v8a.apk"),
                     "lib/arm64-v8a/libreactnative.so", "lib/arm64-v8a/libts.so");
 
+            File vnpayDir = new File(tmpRoot, "~~rand4==/vnpay.smartacccount-hBXbZPjJC73E9H0fIFU9vg==");
+            assertTrue(vnpayDir.mkdirs());
+            createZip(new File(vnpayDir, "split_config.arm64_v8a.apk"),
+                    "lib/arm64-v8a/libdexprotector.so", "lib/arm64-v8a/libvns.so");
+
             File alreadyDir = new File(tmpRoot, "~~rand2==/com.already.bank-def456==");
             assertTrue(alreadyDir.mkdirs());
             createZip(new File(alreadyDir, "base.apk"), "lib/arm64-v8a/libbangcle_risk.so");
@@ -384,6 +389,7 @@ public class RootHideLogicTest {
             Set<String> found = RootHide.scanRaspPackagesInDir(
                     tmpRoot, Collections.singleton("com.already.bank"));
             assertTrue(found.contains("com.moreta.moretamobile"));
+            assertTrue(found.contains("vnpay.smartacccount"));
             assertTrue(found.contains("com.legacy.wallet"));
             assertFalse(found.contains("com.already.bank"));
             assertFalse(found.contains("com.normal.app"));

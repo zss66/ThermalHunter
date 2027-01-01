@@ -134,6 +134,77 @@ public class XposedBackendTest {
         assertEquals(1, hitTarget.pkgLookups);
     }
 
+    static final class FakeA11yInfo {
+        final String id;
+
+        FakeA11yInfo(String id) {
+            this.id = id;
+        }
+
+        public String getId() {
+            return id;
+        }
+    }
+
+    static final class FakeParceledListSlice {
+        private final List<?> list;
+
+        public FakeParceledListSlice(List<?> list) {
+            this.list = list;
+        }
+
+        public List<?> getList() {
+            return list;
+        }
+    }
+
+    @Test
+    public void accessibilityFilterStripsHiddenServicesFromListsAndSlicesWithoutMutation() {
+        Set<Integer> targets = Collections.singleton(10577);
+        Set<String> hidden = Collections.singleton("li.songe.gkd");
+        HookCore.RootHideState state = new HookCore.RootHideState(
+                true, true, targets, hidden, Collections.singleton(10411));
+
+        FakeA11yInfo gkd = new FakeA11yInfo("li.songe.gkd/com.google.android.accessibility.selecttospeak.SelectToSpeakServicePrivileged");
+        FakeA11yInfo talkback = new FakeA11yInfo("com.google.android.marvin.talkback/.TalkBackService");
+        List<Object> orig = new ArrayList<>();
+        orig.add(gkd);
+        orig.add(talkback);
+
+        // Target caller -> GKD stripped into a fresh list; original list untouched
+        Object filteredObj = HookCore.filterAccessibilityServiceResult(orig, 10577, state);
+        assertTrue(filteredObj instanceof List);
+        List<?> filtered = (List<?>) filteredObj;
+        assertEquals(1, filtered.size());
+        assertSame(talkback, filtered.get(0));
+        assertEquals(2, orig.size());
+
+        // Non-target and system caller -> same reference returned untouched
+        assertSame(orig, HookCore.filterAccessibilityServiceResult(orig, 10999, state));
+        assertSame(orig, HookCore.filterAccessibilityServiceResult(orig, 1000, state));
+
+        // ParceledListSlice-style wrapper -> rebuilds slice with hidden service removed
+        FakeParceledListSlice slice = new FakeParceledListSlice(orig);
+        Object filteredSliceObj = HookCore.filterAccessibilityServiceResult(slice, 10577, state);
+        assertTrue(filteredSliceObj instanceof FakeParceledListSlice);
+        FakeParceledListSlice filteredSlice = (FakeParceledListSlice) filteredSliceObj;
+        assertEquals(1, filteredSlice.getList().size());
+        assertSame(talkback, filteredSlice.getList().get(0));
+        assertEquals(2, slice.getList().size());
+
+        // addClient state masking: clears bit 0 only when all enabled services are hidden
+        long stateWithA11y = (0x1234L << 32) | 0x3L;
+        List<Object> gkdOnlyList = Collections.singletonList(gkd);
+        assertEquals((0x1234L << 32) | 0x2L,
+                HookCore.maskAccessibilityClientState(stateWithA11y, gkdOnlyList, 10577, state));
+        assertEquals(stateWithA11y,
+                HookCore.maskAccessibilityClientState(stateWithA11y, orig, 10577, state));
+        assertEquals(stateWithA11y,
+                HookCore.maskAccessibilityClientState(stateWithA11y, gkdOnlyList, 10999, state));
+        assertEquals(stateWithA11y,
+                HookCore.maskAccessibilityClientState(stateWithA11y, Collections.emptyList(), 10577, state));
+    }
+
     @Test
     public void hookAllMethodsSkipsAbstractAndHooksAllOverloads() throws Exception {
         List<Method> hooked = new ArrayList<>();
