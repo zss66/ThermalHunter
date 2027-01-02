@@ -836,4 +836,266 @@ public final class RootHidePolicy {
             return null;
         }
     }
+
+    /** Result of scanning /proc cmdlines for stacked/runaway TrickyStore / TEESimulator daemons. */
+    public static final class TrickyProcEval {
+        public final int serviceCount;
+        public final int supervisorCount;
+        public final int daemonCount;
+        public final int teesimCount;
+        public final int injectCount;
+        public final int logcatCleanupCount;
+        public final int total;
+        public final boolean runaway;
+
+        public TrickyProcEval(
+                int serviceCount,
+                int supervisorCount,
+                int daemonCount,
+                int teesimCount,
+                int injectCount,
+                int logcatCleanupCount) {
+            this.serviceCount = serviceCount;
+            this.supervisorCount = supervisorCount;
+            this.daemonCount = daemonCount;
+            this.teesimCount = teesimCount;
+            this.injectCount = injectCount;
+            this.logcatCleanupCount = logcatCleanupCount;
+            this.total = serviceCount + supervisorCount + daemonCount + teesimCount + injectCount + logcatCleanupCount;
+            // Normal single-boot AlwaysStrong keeps 2 background subshells of service.sh (watchdog + hourly).
+            this.runaway = serviceCount > 2
+                    || supervisorCount > 1
+                    || daemonCount > 1
+                    || teesimCount > 1
+                    || injectCount > 1
+                    || logcatCleanupCount > 1;
+        }
+    }
+
+    /** Result of evaluating keystore2 mid-session crash and SuperKey LOCKED state. */
+    public static final class KeystoreHealthEval {
+        public final String level;
+        public final String state;
+        public final int crashCount;
+        public final boolean shouldPersistUnlockedStamp;
+
+        public KeystoreHealthEval(String level, String state, int crashCount, boolean shouldPersistUnlockedStamp) {
+            this.level = level;
+            this.state = state;
+            this.crashCount = crashCount;
+            this.shouldPersistUnlockedStamp = shouldPersistUnlockedStamp;
+        }
+    }
+
+    private static final int KEYSTORE2_MIN_SDK = 31;
+    private static final long KEYSTORE_RESTART_GRACE_TICKS = 3000L;
+
+    /**
+     * Classifies a /proc cmdline belonging to TrickyStore / AlwaysStrong / TEESimulator background daemons.
+     * Returns one of {@code "service"}, {@code "supervisor"}, {@code "daemon"}, {@code "teesim"},
+     * {@code "inject"}, {@code "logcat_cleanup"}, or {@code null} for unrelated/protected processes
+     * (such as {@code zn-zygisk-companion64}, {@code aswatcher}, shell search commands, or ThermalHunter).
+     */
+    public static String classifyTrickyProc(String cmdline) {
+        if (cmdline == null) {
+            return null;
+        }
+        String trimmed = cmdline.trim();
+        if (trimmed.isEmpty() || trimmed.contains("com.thermalhunter")) {
+            return null;
+        }
+        String[] tokens = trimmed.split("\\s+");
+        if (tokens.length == 0) {
+            return null;
+        }
+        String exe = basename(tokens[0]);
+        if (exe.startsWith("zn-zygisk-companion")
+                || "grep".equals(exe) || "egrep".equals(exe) || "fgrep".equals(exe)
+                || "awk".equals(exe) || "sed".equals(exe) || "ps".equals(exe)
+                || "pgrep".equals(exe) || "pkill".equals(exe) || "pidof".equals(exe)) {
+            return null;
+        }
+        boolean mentionsTrickyDir = trimmed.contains("/tricky_store/");
+        if ("supervisor".equals(exe) && mentionsTrickyDir) {
+            return "supervisor";
+        }
+        for (String tok : tokens) {
+            if (tok.endsWith("/tricky_store/supervisor")) {
+                return "supervisor";
+            }
+        }
+        for (String tok : tokens) {
+            if (tok.endsWith("/tricky_store/service.sh")) {
+                return "service";
+            }
+            if (tok.endsWith("/tricky_store/logcat_cleanup.sh")) {
+                return "logcat_cleanup";
+            }
+            if (tok.endsWith("/tricky_store/inject")) {
+                return "inject";
+            }
+            if ("TEESimulator".equals(tok)
+                    || tok.endsWith("/TEESimulator")
+                    || "org.matrix.TEESimulator.App".equals(tok)
+                    || "--nice-name=TEESimulator".equals(tok)) {
+                return "teesim";
+            }
+        }
+        for (String tok : tokens) {
+            if (tok.endsWith("/tricky_store/daemon")) {
+                return "daemon";
+            }
+        }
+        return null;
+    }
+
+    private static String basename(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    /** Counts TrickyStore / TEESimulator daemon processes and flags abnormal stacking. */
+    public static TrickyProcEval evaluateTrickyProcs(Collection<String> cmdlines) {
+        int service = 0, supervisor = 0, daemon = 0, teesim = 0, inject = 0, logcatCleanup = 0;
+        if (cmdlines != null) {
+            for (String cmd : cmdlines) {
+                String kind = classifyTrickyProc(cmd);
+                if (kind == null) continue;
+                switch (kind) {
+                    case "service":
+                        service++;
+                        break;
+                    case "supervisor":
+                        supervisor++;
+                        break;
+                    case "daemon":
+                        daemon++;
+                        break;
+                    case "teesim":
+                        teesim++;
+                        break;
+                    case "inject":
+                        inject++;
+                        break;
+                    case "logcat_cleanup":
+                        logcatCleanup++;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+        return new TrickyProcEval(service, supervisor, daemon, teesim, inject, logcatCleanup);
+    }
+
+    /**
+     * Extracts field 22 ({@code starttime} in clock ticks) from a Linux {@code /proc/<pid>/stat} line,
+     * handling process comm names containing spaces or nested parentheses via {@code lastIndexOf(')')}.
+     */
+    public static long parseProcStatStartTicks(String statLine) {
+        if (statLine == null || statLine.isEmpty()) {
+            return -1L;
+        }
+        int rp = statLine.lastIndexOf(')');
+        if (rp < 0 || rp + 2 >= statLine.length()) {
+            return -1L;
+        }
+        String[] fields = statLine.substring(rp + 2).trim().split("\\s+");
+        if (fields.length <= 19) {
+            return -1L;
+        }
+        try {
+            long ticks = Long.parseLong(fields[19]);
+            return ticks >= 0L ? ticks : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
+
+    /**
+     * Evaluates keystore2 mid-session crash and SuperKey LOCKED state for user 0 without side effects.
+     * Supports both {@code brief} and {@code threadtime} logcat formats and uses a persisted
+     * {@code <pid>:<startTicks>} stamp to prevent false alarms after logcat rotation.
+     */
+    public static KeystoreHealthEval evaluateKeystoreHealth(
+            int sdkInt,
+            int keystorePid,
+            long keystoreStartTicks,
+            long sysServerStartTicks,
+            int crashCount,
+            String keystoreLogcat,
+            String unlockedStamp) {
+        int safeCrashes = Math.max(0, crashCount);
+        if (sdkInt < KEYSTORE2_MIN_SDK || keystorePid <= 0) {
+            return new KeystoreHealthEval("ok", "na", safeCrashes, false);
+        }
+        String expectedStamp = keystoreStartTicks >= 0L ? (keystorePid + ":" + keystoreStartTicks) : null;
+        boolean stampMatched = expectedStamp != null
+                && unlockedStamp != null
+                && expectedStamp.equals(unlockedStamp.trim());
+
+        int lastLockedIdx = -1;
+        int lastUnlockedIdx = -1;
+        if (keystoreLogcat != null && !keystoreLogcat.isEmpty()) {
+            String[] lines = keystoreLogcat.split("\\r?\\n");
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                if (!lineMatchesLogcatPid(line, keystorePid)) {
+                    continue;
+                }
+                if (isKeystoreLockedLine(line)) {
+                    lastLockedIdx = i;
+                } else if (isKeystoreUser0UnlockedLine(line)) {
+                    lastUnlockedIdx = i;
+                }
+            }
+        }
+
+        if (lastLockedIdx >= 0 && lastLockedIdx > lastUnlockedIdx) {
+            return new KeystoreHealthEval("bad", "locked", safeCrashes, false);
+        }
+        if (lastUnlockedIdx >= 0 && lastUnlockedIdx > lastLockedIdx) {
+            return new KeystoreHealthEval("ok", "ok", safeCrashes, expectedStamp != null && !stampMatched);
+        }
+        boolean restartedAfterSystem = sysServerStartTicks > 0L
+                && keystoreStartTicks > sysServerStartTicks + KEYSTORE_RESTART_GRACE_TICKS;
+        if (restartedAfterSystem && !stampMatched) {
+            return new KeystoreHealthEval("warn", "restarted", safeCrashes, false);
+        }
+        return new KeystoreHealthEval("ok", "ok", safeCrashes, false);
+    }
+
+    private static boolean lineMatchesLogcatPid(String line, int pid) {
+        if (line == null || line.length() < 8) {
+            return false;
+        }
+        String pidStr = Integer.toString(pid);
+        // Brief / time format: "I/keystore2(29806): ..." or "01-02 13:55:25.364 I/keystore2(29806): ..."
+        int colon = line.indexOf("):");
+        if (colon > 2 && colon < 64) {
+            int lp = line.lastIndexOf('(', colon);
+            if (lp >= 0 && pidStr.equals(line.substring(lp + 1, colon).trim())) {
+                return true;
+            }
+        }
+        // Threadtime format: "01-02 13:55:25.364 29806 29806 I keystore2: ..."
+        if (line.length() > 24 && line.charAt(2) == '-' && line.charAt(5) == ' ') {
+            String[] parts = line.trim().split("\\s+", 6);
+            return parts.length >= 5 && pidStr.equals(parts[2]);
+        }
+        return false;
+    }
+
+    private static boolean isKeystoreLockedLine(String line) {
+        return line.contains("Error::Rc(r#LOCKED)")
+                || line.contains("Required super decryption key is not in memory")
+                || (line.contains("super_key.rs") && line.contains("Device is locked"));
+    }
+
+    private static boolean isKeystoreUser0UnlockedLine(String line) {
+        return line.contains("unlock_user(user=0)")
+                || (line.contains("on_device_unlocked")
+                && line.contains("user_id=0")
+                && line.contains("password.is_some()=true"));
+    }
 }

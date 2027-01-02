@@ -592,4 +592,162 @@ public class RootHidePolicyTest {
         assertFalse(RootHidePolicy.shouldHideAccessibilityService(
                 false, 10577, targets, hidden, "li.songe.gkd", "li.songe.gkd/.Svc"));
     }
+
+    @Test
+    public void classifyTrickyProcMatchesKnownDaemonsAndExcludesCompanionAndSystem() {
+        assertEquals("service", RootHidePolicy.classifyTrickyProc(
+                "busybox sh /data/adb/modules/tricky_store/service.sh"));
+        assertEquals("supervisor", RootHidePolicy.classifyTrickyProc(
+                "supervisor /data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store"));
+        assertEquals("supervisor", RootHidePolicy.classifyTrickyProc(
+                "/data/adb/modules/tricky_store/supervisor /data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store"));
+        assertEquals("daemon", RootHidePolicy.classifyTrickyProc(
+                "/data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store"));
+        assertEquals("teesim", RootHidePolicy.classifyTrickyProc("TEESimulator"));
+        assertEquals("teesim", RootHidePolicy.classifyTrickyProc(
+                "/system/bin/app_process -Djava.class.path=/data/adb/modules/tricky_store/tee_classes.dex "
+                        + "/data/adb/modules/tricky_store --nice-name=TEESimulator org.matrix.TEESimulator.App"));
+        assertEquals("inject", RootHidePolicy.classifyTrickyProc(
+                "/data/adb/modules/tricky_store/inject /data/adb/modules/tricky_store/libTEESimulator.so 29806"));
+        assertEquals("logcat_cleanup", RootHidePolicy.classifyTrickyProc(
+                "sh /data/adb/modules/tricky_store/logcat_cleanup.sh"));
+
+        // Must NEVER match Zygisk companion, aswatcher, grep/awk, or ThermalHunter itself
+        assertNull(RootHidePolicy.classifyTrickyProc("zn-zygisk-companion64 tricky_store"));
+        assertNull(RootHidePolicy.classifyTrickyProc("/data/adb/modules/tricky_store/bin/arm64-v8a/aswatcher"));
+        assertNull(RootHidePolicy.classifyTrickyProc("com.thermalhunter"));
+        assertNull(RootHidePolicy.classifyTrickyProc("grep -E /data/adb/modules/tricky_store/service.sh"));
+        assertNull(RootHidePolicy.classifyTrickyProc("awk /tricky_store/"));
+        assertNull(RootHidePolicy.classifyTrickyProc(""));
+        assertNull(RootHidePolicy.classifyTrickyProc(null));
+    }
+
+    @Test
+    public void evaluateTrickyProcsAllowsNormalSingleBootBaselineAndFlagsStacking() {
+        // Normal single-boot AlwaysStrong keeps 2 background subshells of service.sh + 1 supervisor + 1 TEESimulator + 1 logcat_cleanup
+        List<String> healthy = Arrays.asList(
+                "busybox sh /data/adb/modules/tricky_store/service.sh",
+                "busybox sh /data/adb/modules/tricky_store/service.sh",
+                "supervisor /data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store",
+                "TEESimulator",
+                "sh /data/adb/modules/tricky_store/logcat_cleanup.sh",
+                "zn-zygisk-companion64 tricky_store"
+        );
+        RootHidePolicy.TrickyProcEval okEval = RootHidePolicy.evaluateTrickyProcs(healthy);
+        assertFalse(okEval.runaway);
+        assertEquals(2, okEval.serviceCount);
+        assertEquals(1, okEval.supervisorCount);
+        assertEquals(1, okEval.teesimCount);
+        assertEquals(1, okEval.logcatCleanupCount);
+        assertEquals(5, okEval.total);
+
+        // 3rd service.sh copy -> stacked across soft reboots
+        List<String> stackedService = Arrays.asList(
+                "busybox sh /data/adb/modules/tricky_store/service.sh",
+                "busybox sh /data/adb/modules/tricky_store/service.sh",
+                "busybox sh /data/adb/modules/tricky_store/service.sh"
+        );
+        assertTrue(RootHidePolicy.evaluateTrickyProcs(stackedService).runaway);
+
+        // Multiple supervisors -> runaway
+        List<String> stackedSup = Arrays.asList(
+                "supervisor /data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store",
+                "supervisor /data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store"
+        );
+        assertTrue(RootHidePolicy.evaluateTrickyProcs(stackedSup).runaway);
+
+        // Multiple TEESimulators -> runaway
+        assertTrue(RootHidePolicy.evaluateTrickyProcs(Arrays.asList("TEESimulator", "TEESimulator")).runaway);
+
+        // Null / empty
+        assertFalse(RootHidePolicy.evaluateTrickyProcs(null).runaway);
+        assertEquals(0, RootHidePolicy.evaluateTrickyProcs(Collections.emptyList()).total);
+    }
+
+    @Test
+    public void parseProcStatStartTicksHandlesParensSpacesAndInvalidInput() {
+        String realKeystoreStat = "29806 (binder:29806_2) S 1 29806 0 0 -1 4194560 53649 703 24071 39 "
+                + "6257 11637 43 55 0 -20 14 0 129265556 11530100736 4092";
+        assertEquals(129265556L, RootHidePolicy.parseProcStatStartTicks(realKeystoreStat));
+
+        // Comm with spaces and nested parens
+        String trickyComm = "4304 (my (weird) proc) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 0";
+        assertEquals(987654L, RootHidePolicy.parseProcStatStartTicks(trickyComm));
+
+        assertEquals(-1L, RootHidePolicy.parseProcStatStartTicks("123 (short) S 1 2"));
+        assertEquals(-1L, RootHidePolicy.parseProcStatStartTicks("no parens here"));
+        assertEquals(-1L, RootHidePolicy.parseProcStatStartTicks(""));
+        assertEquals(-1L, RootHidePolicy.parseProcStatStartTicks(null));
+    }
+
+    @Test
+    public void evaluateKeystoreHealthCoversLockedUnlockedStampRestartedAndLegacySdk() {
+        // API < 31 -> keystore2 not applicable
+        RootHidePolicy.KeystoreHealthEval legacy = RootHidePolicy.evaluateKeystoreHealth(
+                30, 0, -1, 1000, 0, "", null);
+        assertEquals("ok", legacy.level);
+        assertEquals("na", legacy.state);
+
+        // Healthy boot: keystore2 started before system_server, no errors
+        RootHidePolicy.KeystoreHealthEval healthy = RootHidePolicy.evaluateKeystoreHealth(
+                36, 863, 419, 1200, 0, "", null);
+        assertEquals("ok", healthy.level);
+        assertEquals("ok", healthy.state);
+        assertFalse(healthy.shouldPersistUnlockedStamp);
+
+        // Unresolved LOCKED error in brief format -> bad
+        String briefLocked = ""
+                + "E/keystore2(16315):     1: Error::Rc(r#LOCKED)\n"
+                + "E/keystore2(29806):     2: system/security/keystore2/src/super_key.rs:689: Device is locked.\n"
+                + "E/keystore2(29806):     3: Error::Rc(r#LOCKED)\n";
+        RootHidePolicy.KeystoreHealthEval lockedBrief = RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 129265556L, 124337163L, 3, briefLocked, null);
+        assertEquals("bad", lockedBrief.level);
+        assertEquals("locked", lockedBrief.state);
+        assertFalse(lockedBrief.shouldPersistUnlockedStamp);
+
+        // Weak unlock (password.is_some()=false) or secondary user (user=999) does NOT clear LOCKED
+        String weakUnlockOnly = briefLocked
+                + "01-02 13:55:25.625 29806 29806 I keystore2: super_key.rs:1149 - unlock_user(user=999)\n"
+                + "01-02 13:55:25.717 29806 29806 I keystore2: authorization.rs:129 - on_device_unlocked(user_id=0, password.is_some()=false)\n";
+        RootHidePolicy.KeystoreHealthEval stillLocked = RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 129265556L, 124337163L, 3, weakUnlockOnly, null);
+        assertEquals("bad", stillLocked.level);
+        assertEquals("locked", stillLocked.state);
+
+        // LSKF unlock for user 0 AFTER LOCKED -> ok + persist stamp
+        String unlockedAfter = briefLocked
+                + "I/keystore2(29806): system/security/keystore2/src/authorization.rs:129 - on_device_unlocked(user_id=0, password.is_some()=true)\n"
+                + "I/keystore2(29806): system/security/keystore2/src/super_key.rs:1149 - unlock_user(user=0)\n";
+        RootHidePolicy.KeystoreHealthEval recovered = RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 129265556L, 124337163L, 3, unlockedAfter, null);
+        assertEquals("ok", recovered.level);
+        assertEquals("ok", recovered.state);
+        assertTrue(recovered.shouldPersistUnlockedStamp);
+
+        // Already stamped -> ok without redundant write
+        RootHidePolicy.KeystoreHealthEval alreadyStamped = RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 129265556L, 124337163L, 3, unlockedAfter, "29806:129265556");
+        assertEquals("ok", alreadyStamped.level);
+        assertFalse(alreadyStamped.shouldPersistUnlockedStamp);
+
+        // Logcat rotated away (empty), restarted after system_server, matching stamp -> ok (no false alarm)
+        RootHidePolicy.KeystoreHealthEval rotatedOk = RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 129265556L, 124337163L, 3, "", "29806:129265556");
+        assertEquals("ok", rotatedOk.level);
+        assertEquals("ok", rotatedOk.state);
+
+        // Subsequent crash -> new PID/startTicks invalidates old stamp -> warn (restarted)
+        RootHidePolicy.KeystoreHealthEval crashedAgain = RootHidePolicy.evaluateKeystoreHealth(
+                36, 55555, 139999999L, 124337163L, 4, "", "29806:129265556");
+        assertEquals("warn", crashedAgain.level);
+        assertEquals("restarted", crashedAgain.state);
+        assertEquals(4, crashedAgain.crashCount);
+
+        // LOCKED lines from an old PID must NOT taint the current healthy PID
+        String oldPidLockedOnly = "E/keystore2(16315):     1: Error::Rc(r#LOCKED)\n";
+        RootHidePolicy.KeystoreHealthEval ignoredOldPid = RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 1000L, 1200L, 0, oldPidLockedOnly, null);
+        assertEquals("ok", ignoredOldPid.level);
+    }
 }
