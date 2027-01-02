@@ -50,18 +50,7 @@
     <string name="float_no_heat">뚜렷한 발열원 없음 👍</string>
     <string name="float_charging">충전 %1$d mA</string>
     <string name="float_module_suffix">%1$s (모듈)</string>
-    <string name="compat_on">사용 중</string>
-    <string name="compat_off">사용 안 함</string>
-    <string name="compat_need_root">root(KSU) 권한 필요</string>
-    <string name="compat_enabled_msg">사용함: 보호 앱이 enforce=0을 읽습니다 (실제 SELinux 상태는 그대로)</string>
-    <string name="compat_mount_fail">마운트가 적용되지 않음 (enforce=%1$s 읽힘, 커널 훅에 막혔을 수 있음)</string>
-    <string name="compat_restored">복원됨: enforce 파일이 실제 상태로 돌아옴</string>
-    <string name="compat_umount_fail">umount가 적용되지 않음. 다시 시도하세요</string>
     <string name="op_failed">작업 실패: %1$s</string>
-    <string name="compat_checking">상태 확인 중…</string>
-    <string name="compat_desc_on">사용 중 · 섀도 적용됨 (탭하여 관리)</string>
-    <string name="compat_desc_off">사용 안 함 · 탭하여 켜기</string>
-    <string name="su_timeout">su 시간 초과</string>
     <string name="drain_bg_abnormal">비정상적인 백그라운드 배터리 소모</string>
     <string name="label_colon">%1$s: %2$s</string>
     <string name="drain_channel">배터리 소모 이상 알림</string>
@@ -285,7 +274,6 @@
     <string name="tools_sub">시스템 수준 수정 및 유틸리티</string>
     <string name="sec_app_compat">앱 호환성</string>
     <string name="vpn_hide">VPN 숨기기</string>
-    <string name="compat_title">보호 앱 호환성 수정</string>
     <string name="shot_title">스크린샷 제한 해제</string>
     <string name="sec_display">디스플레이</string>
     <string name="refresh_title">화면 주사율</string>
@@ -414,15 +402,7 @@
     <string name="refresh_lock_max">%1$dHz 고정 (최대)</string>
     <string name="refresh_release">시스템에 맡기기 (자동)</string>
     <string name="set_failed">설정 실패</string>
-    <string name="compat_checking_fix">수정 상태 확인 중…</string>
-    <string name="compat_cur_on">현재: 사용 중 (섀도 마운트 적용, 보호 앱이 enforce=0을 읽음)</string>
-    <string name="compat_cur_off">현재: 사용 안 함</string>
-    <string name="compat_explain">일부 보호 앱(예: 디지털 위안화 앱)은 루팅된 기기에서 실행하자마자 종료됩니다. 보호 기능의 자체 검사가 SELinux Enforcing과 root를 함께 감지하면 일부러 충돌시키기 때문입니다.\n\n이 수정은 /sys/fs/selinux/enforce를 bind-mount로 0이 되도록 가려, 보호 기능이 Enforcing이 아닌 환경으로 판단해 실행을 허용하게 합니다.\n\n· 실제 SELinux 상태와 권한 제어는 전혀 바뀌지 않음\n· 즉시 적용되며 재부팅 불필요\n· 재부팅 / 소프트 재부팅 후에는 다시 켜야 함\n· 마운트 중에는 getenforce 등이 Permissive로 잘못 표시됨 (섀도를 읽기 때문)\n· 끄면 umount만 하므로 완전히 원래대로 돌아감</string>
-    <string name="compat_disable">사용 중지 (실제 상태로 복원)</string>
     <string name="done">완료</string>
-    <string name="compat_enable">수정 사용</string>
-    <string name="enabling">사용 설정 중…</string>
-    <string name="restoring">복원 중…</string>
     <string name="none_selected">선택한 앱 없음</string>
     <string name="vpn_enabled_n">앱 %1$d개에 사용 중</string>
     <string name="vpn_sub">여기서 한 번만 선택하면 되며, LSPosed 범위에 추가할 필요 없음</string>
@@ -478,12 +458,6 @@
     <string name="update_view_release">GitHub에서 릴리스 보기</string>
     <string name="update_no_browser">다운로드 링크를 열 수 있는 앱이 없습니다.</string>
     <string name="app_list_failed">앱 목록을 불러올 수 없습니다. 이 화면을 다시 열어 주세요.</string>
-    <string name="compat_clean_residue">잔여 파일 정리</string>
-    <string name="compat_desc_residue">비활성 · 잔여 파일 발견 (탭하여 정리)</string>
-    <string name="compat_enable_confirm">그래도 활성화</string>
-    <string name="compat_enable_warn_msg">전역적으로 /sys/fs/selinux/enforce를 Permissive(0)로 보이게 하고 /proc/self/mountinfo에 마운트 흔적을 남깁니다.\n\n은행, 결제 및 Google Pay가 차단될 수 있습니다. KernelSU 3.x에서는 selinux_hide 사용을 권장합니다.\n\n그래도 활성화할까요?</string>
-    <string name="compat_enable_warn_title">고위험 호환 수정을 활성화할까요?</string>
-    <string name="compat_residue_warn">마운트는 꺼져 있지만 /data/local/tmp/thermalhunter_compat_enforce 파일이 남아 있습니다. 정리를 권장합니다.</string>
     <string name="hide_add_detected">새로 감지된 민감 패키지 %1$d개 추가</string>
     <string name="hide_add_recommended_targets">감지된 금융/RASP 앱 %1$d개 보호</string>
     <string name="hide_applist_desc">system_server 내장 경량 목록 필터 (Android 11+)</string>
@@ -647,7 +621,6 @@
     <string name="tool_status_risk">위험</string>
     <string name="tool_status_warn">주의</string>
     <string name="tool_status_ok">정상</string>
-    <string name="tool_status_residue">잔여 파일</string>
     <string name="tool_apps_n">%1$d개 앱</string>
     <string name="tool_none">미선택</string>
     <string name="tool_none_limited">제한 없음</string>

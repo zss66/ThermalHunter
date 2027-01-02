@@ -50,18 +50,7 @@
     <string name="float_no_heat">Keine auffälligen Wärmequellen 👍</string>
     <string name="float_charging">Laden %1$d mA</string>
     <string name="float_module_suffix">%1$s (Modul)</string>
-    <string name="compat_on">Aktiviert</string>
-    <string name="compat_off">Nicht aktiviert</string>
-    <string name="compat_need_root">Root (KSU) erforderlich</string>
-    <string name="compat_enabled_msg">Aktiviert: gehärtete Apps lesen enforce=0 (echter SELinux-Status unverändert)</string>
-    <string name="compat_mount_fail">Mount nicht wirksam (enforce=%1$s gelesen, evtl. durch einen Kernel-Hook blockiert)</string>
-    <string name="compat_restored">Wiederhergestellt: Die enforce-Datei zeigt wieder den echten Status</string>
-    <string name="compat_umount_fail">umount nicht wirksam, bitte erneut versuchen</string>
     <string name="op_failed">Vorgang fehlgeschlagen: %1$s</string>
-    <string name="compat_checking">Status wird geprüft…</string>
-    <string name="compat_desc_on">Aktiviert · Schatten aktiv (zum Verwalten tippen)</string>
-    <string name="compat_desc_off">Nicht aktiviert · zum Aktivieren tippen</string>
-    <string name="su_timeout">su-Zeitüberschreitung</string>
     <string name="drain_bg_abnormal">Ungewöhnlicher Hintergrundverbrauch</string>
     <string name="label_colon">%1$s: %2$s</string>
     <string name="drain_channel">Akkuverbrauch-Warnungen</string>
@@ -285,7 +274,6 @@
     <string name="tools_sub">Korrekturen auf Systemebene und Werkzeuge</string>
     <string name="sec_app_compat">App-Kompatibilität</string>
     <string name="vpn_hide">VPN verbergen</string>
-    <string name="compat_title">Kompatibilitätsfix für gehärtete Apps</string>
     <string name="shot_title">Screenshot-Sperre aufheben</string>
     <string name="sec_display">Anzeige</string>
     <string name="refresh_title">Bildwiederholrate</string>
@@ -414,15 +402,7 @@
     <string name="refresh_lock_max">%1$d Hz festlegen (max.)</string>
     <string name="refresh_release">An System zurückgeben (automatisch)</string>
     <string name="set_failed">Einstellen fehlgeschlagen</string>
-    <string name="compat_checking_fix">Status der Korrektur wird geprüft…</string>
-    <string name="compat_cur_on">Status: aktiv (Schatten-Mount wirksam, gehärtete Apps lesen enforce=0)</string>
-    <string name="compat_cur_off">Status: nicht aktiv</string>
-    <string name="compat_explain">Manche gehärtete Apps (z. B. die App für den digitalen Yuan) stürzen auf gerooteten Geräten direkt nach dem Start ab: Ihr Selbsttest beendet sie absichtlich, wenn er SELinux Enforcing zusammen mit Root erkennt.\n\nDiese Korrektur legt per bind-mount einen Schatten über /sys/fs/selinux/enforce, der 0 liefert; der Schutz hält die Umgebung für nicht Enforcing und lässt die App starten.\n\n· Echter SELinux-Status und Zugriffskontrolle bleiben völlig unverändert\n· Wirkt sofort, kein Neustart nötig\n· Nach einem (Soft-)Neustart erneut aktivieren\n· Solange gemountet, zeigen Tools wie getenforce fälschlich Permissive (sie lesen den Schatten)\n· Deaktivieren hängt den Schatten nur aus und stellt alles vollständig wieder her</string>
-    <string name="compat_disable">Deaktivieren (echten Status wiederherstellen)</string>
     <string name="done">Fertig</string>
-    <string name="compat_enable">Korrektur aktivieren</string>
-    <string name="enabling">Wird aktiviert…</string>
-    <string name="restoring">Wird wiederhergestellt…</string>
     <string name="none_selected">Keine Apps ausgewählt</string>
     <string name="vpn_enabled_n">Für %1$d Apps aktiv</string>
     <string name="vpn_sub">Hier einmal auswählen, kein Eintrag im LSPosed-Bereich nötig</string>
@@ -478,12 +458,6 @@
     <string name="update_view_release">Release auf GitHub ansehen</string>
     <string name="update_no_browser">Keine App kann den Downloadlink öffnen.</string>
     <string name="app_list_failed">Die App-Liste konnte nicht geladen werden. Öffne diese Ansicht erneut.</string>
-    <string name="compat_clean_residue">Restdatei bereinigen</string>
-    <string name="compat_desc_residue">Inaktiv · Restdatei gefunden (zum Bereinigen tippen)</string>
-    <string name="compat_enable_confirm">Trotzdem aktivieren</string>
-    <string name="compat_enable_warn_msg">Dies mountet /sys/fs/selinux/enforce global auf 0 (Permissive) und erzeugt eine sichtbare Anomalie in /proc/self/mountinfo.\n\nDas stört Banking-Apps und Google Pay. Unter KernelSU 3.x sollte stattdessen selinux_hide genutzt werden.\n\nTrotzdem aktivieren?</string>
-    <string name="compat_enable_warn_title">Risikoreiche Kompatibilitätskorrektur aktivieren?</string>
-    <string name="compat_residue_warn">Der Mount ist inaktiv, aber /data/local/tmp/thermalhunter_compat_enforce existiert noch. Bitte entfernen.</string>
     <string name="hide_add_detected">%1$d neu erkannte sensible Pakete hinzufügen</string>
     <string name="hide_add_recommended_targets">%1$d erkannte Finanz-/RASP-Apps schützen</string>
     <string name="hide_applist_desc">Integriertes Lite-HMA in system_server (Android 11+)</string>
@@ -647,7 +621,6 @@
     <string name="tool_status_risk">Risiko</string>
     <string name="tool_status_warn">Hinweis</string>
     <string name="tool_status_ok">Normal</string>
-    <string name="tool_status_residue">Restdatei</string>
     <string name="tool_apps_n">%1$d Apps</string>
     <string name="tool_none">Keine</string>
     <string name="tool_none_limited">Keine</string>

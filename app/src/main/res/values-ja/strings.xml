@@ -50,18 +50,7 @@
     <string name="float_no_heat">目立った発熱源はありません 👍</string>
     <string name="float_charging">充電 %1$d mA</string>
     <string name="float_module_suffix">%1$s（モジュール）</string>
-    <string name="compat_on">有効</string>
-    <string name="compat_off">無効</string>
-    <string name="compat_need_root">root（KSU）権限が必要です</string>
-    <string name="compat_enabled_msg">有効化しました：保護アプリは enforce=0 を読み取ります（実際の SELinux 状態は変わりません）</string>
-    <string name="compat_mount_fail">マウントが反映されません（enforce=%1$s を読み取り。カーネルフックに阻止された可能性があります）</string>
-    <string name="compat_restored">元に戻しました：enforce ファイルは実際の状態に戻りました</string>
-    <string name="compat_umount_fail">umount が反映されません。もう一度お試しください</string>
     <string name="op_failed">操作に失敗しました：%1$s</string>
-    <string name="compat_checking">状態を確認中…</string>
-    <string name="compat_desc_on">有効 · シャドウ適用中（タップで管理）</string>
-    <string name="compat_desc_off">無効 · タップで有効化</string>
-    <string name="su_timeout">su がタイムアウトしました</string>
     <string name="drain_bg_abnormal">バックグラウンドでの異常な電池消費</string>
     <string name="label_colon">%1$s：%2$s</string>
     <string name="drain_channel">電池消費の異常通知</string>
@@ -285,7 +274,6 @@
     <string name="tools_sub">システムレベルの修正と便利機能</string>
     <string name="sec_app_compat">アプリ互換性</string>
     <string name="vpn_hide">VPN を隠す</string>
-    <string name="compat_title">保護アプリの互換性修正</string>
     <string name="shot_title">スクリーンショット制限の解除</string>
     <string name="sec_display">表示</string>
     <string name="refresh_title">画面のリフレッシュレート</string>
@@ -414,15 +402,7 @@
     <string name="refresh_lock_max">%1$dHz に固定（最大）</string>
     <string name="refresh_release">システムに戻す（自動）</string>
     <string name="set_failed">設定に失敗しました</string>
-    <string name="compat_checking_fix">修正の状態を確認中…</string>
-    <string name="compat_cur_on">現在：有効（シャドウマウント適用中、保護アプリは enforce=0 を読み取ります）</string>
-    <string name="compat_cur_off">現在：無効</string>
-    <string name="compat_explain">一部の保護アプリ（デジタル人民元など）は root 化端末で起動直後にクラッシュします：保護機能の自己チェックが SELinux の Enforcing と root を検出すると意図的にクラッシュさせるためです。\n\nこの修正は /sys/fs/selinux/enforce を bind-mount で 0 に見せかけ、保護機能に非 Enforcing 環境と判断させて起動を許可します。\n\n· 実際の SELinux 状態とアクセス制御はまったく変わりません\n· すぐに反映され、再起動は不要です\n· 再起動 / ソフトリブート後は再度有効にする必要があります\n· マウント中は getenforce などが誤って Permissive と表示します（シャドウを読むため）\n· 無効にすると umount するだけで、完全に元に戻ります</string>
-    <string name="compat_disable">無効化（実際の状態に戻す）</string>
     <string name="done">完了</string>
-    <string name="compat_enable">修正を有効化</string>
-    <string name="enabling">有効化中…</string>
-    <string name="restoring">元に戻しています…</string>
     <string name="none_selected">アプリが選択されていません</string>
     <string name="vpn_enabled_n">%1$d 個のアプリで有効</string>
     <string name="vpn_sub">ここで一度選ぶだけで、LSPosed のスコープに追加する必要はありません</string>
@@ -478,12 +458,6 @@
     <string name="update_view_release">GitHub でリリースを表示</string>
     <string name="update_no_browser">ダウンロードリンクを開けるアプリがありません。</string>
     <string name="app_list_failed">アプリの一覧を読み込めませんでした。この画面を開き直してください。</string>
-    <string name="compat_clean_residue">残留ファイルを削除</string>
-    <string name="compat_desc_residue">無効 · 残留ファイルあり（タップして削除）</string>
-    <string name="compat_enable_confirm">それでも有効化</string>
-    <string name="compat_enable_warn_msg">グローバルで /sys/fs/selinux/enforce を Permissive (0) に見せかけ、/proc/self/mountinfo にマウント痕跡を残します。\n\n銀行・決済・Google Pay が失敗する原因になります。KernelSU 3.x では selinux_hide の使用を推奨します。\n\nそれでも有効にしますか？</string>
-    <string name="compat_enable_warn_title">高リスクの互換修正を有効にしますか？</string>
-    <string name="compat_residue_warn">マウントは無効ですが /data/local/tmp/thermalhunter_compat_enforce が残っています。削除を推奨します。</string>
     <string name="hide_add_detected">新しく検出された機密パッケージ %1$d 個を追加</string>
     <string name="hide_add_recommended_targets">検出された金融/RASP アプリ %1$d 個を保護</string>
     <string name="hide_applist_desc">system_server 内の軽量 HMA で一覧をフィルタ（Android 11+）</string>
@@ -647,7 +621,6 @@
     <string name="tool_status_risk">リスク</string>
     <string name="tool_status_warn">注意</string>
     <string name="tool_status_ok">正常</string>
-    <string name="tool_status_residue">残留あり</string>
     <string name="tool_apps_n">%1$d 個</string>
     <string name="tool_none">未選択</string>
     <string name="tool_none_limited">制限なし</string>

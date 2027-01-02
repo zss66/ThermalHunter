@@ -50,18 +50,7 @@
     <string name="float_no_heat">沒有明顯的熱源 👍</string>
     <string name="float_charging">充電 %1$d mA</string>
     <string name="float_module_suffix">%1$s（模組）</string>
-    <string name="compat_on">已啟用</string>
-    <string name="compat_off">未啟用</string>
-    <string name="compat_need_root">需要 root（KSU）權限</string>
-    <string name="compat_enabled_msg">已啟用：加固應用程式將讀到 enforce=0（真實 SELinux 狀態不變）</string>
-    <string name="compat_mount_fail">掛載未生效（讀回 enforce=%1$s，可能被核心掛鉤攔截）</string>
-    <string name="compat_restored">已還原：enforce 檔案恢復真實狀態</string>
-    <string name="compat_umount_fail">umount 未生效，請重試</string>
     <string name="op_failed">操作失敗：%1$s</string>
-    <string name="compat_checking">正在偵測狀態…</string>
-    <string name="compat_desc_on">已啟用 · 影子生效中（點擊管理）</string>
-    <string name="compat_desc_off">未啟用 · 點擊開啟</string>
-    <string name="su_timeout">su 逾時</string>
     <string name="drain_bg_abnormal">背景耗電異常</string>
     <string name="label_colon">%1$s：%2$s</string>
     <string name="drain_channel">耗電異常提醒</string>
@@ -285,7 +274,6 @@
     <string name="tools_sub">系統層修復與實用功能</string>
     <string name="sec_app_compat">應用程式相容</string>
     <string name="vpn_hide">VPN 隱身</string>
-    <string name="compat_title">加固應用程式相容修復</string>
     <string name="shot_title">截圖限制解除</string>
     <string name="sec_display">顯示</string>
     <string name="refresh_title">螢幕更新率</string>
@@ -414,15 +402,7 @@
     <string name="refresh_lock_max">鎖定 %1$dHz（最高）</string>
     <string name="refresh_release">交還系統（自動）</string>
     <string name="set_failed">設定失敗</string>
-    <string name="compat_checking_fix">正在偵測修復狀態…</string>
-    <string name="compat_cur_on">目前：已啟用（影子掛載生效，加固應用程式讀到 enforce=0）</string>
-    <string name="compat_cur_off">目前：未啟用</string>
-    <string name="compat_explain">部分加固應用程式（如數位人民幣）在 root 裝置上一啟動就閃退：加固自檢讀到 SELinux 為 Enforcing 且偵測到 root 時會故意崩潰。\n\n本修復以 bind-mount 把 /sys/fs/selinux/enforce 遮蓋為 0，讓加固視為非 Enforcing 環境放行。\n\n· 真實 SELinux 狀態與權限控制完全不變\n· 即時生效，無需重新啟動手機\n· 重新啟動 / 軟重啟後需重新啟用\n· 掛載期間 getenforce 等工具會誤顯示 Permissive（只讀到了影子）\n· 停用即 umount，一步完整還原</string>
-    <string name="compat_disable">停用（還原真實狀態）</string>
     <string name="done">完成</string>
-    <string name="compat_enable">啟用修復</string>
-    <string name="enabling">正在啟用…</string>
-    <string name="restoring">正在還原…</string>
     <string name="none_selected">尚未選擇任何應用程式</string>
     <string name="vpn_enabled_n">已對 %1$d 個應用程式啟用</string>
     <string name="vpn_sub">在這裡勾選一次即可，無需再到 LSPosed 中新增作用域</string>
@@ -478,12 +458,6 @@
     <string name="update_view_release">在 GitHub 查看發行版本</string>
     <string name="update_no_browser">裝置上沒有可開啟下載連結的應用程式。</string>
     <string name="app_list_failed">讀取應用程式清單失敗，請關閉後重新開啟。</string>
-    <string name="compat_clean_residue">清理殘留檔案</string>
-    <string name="compat_desc_residue">未啟用 · 偵測到殘留檔案（點擊清理）</string>
-    <string name="compat_enable_confirm">仍要啟用</string>
-    <string name="compat_enable_warn_msg">啟用後會在全域將 /sys/fs/selinux/enforce 偽裝為 Permissive（0），並在 /proc/self/mountinfo 留下明顯的 bind-mount 痕跡，導致銀行、支付及 Google Pay 等應用風控失敗。\n\n在 KernelSU 3.x 上強烈建議改用官方 selinux_hide 功能。\n\n確定仍要啟用？</string>
-    <string name="compat_enable_warn_title">確定啟用高風險相容修復？</string>
-    <string name="compat_residue_warn">目前未掛載，但磁碟仍殘留 /data/local/tmp/thermalhunter_compat_enforce。清理後可消除該偵測痕跡。</string>
     <string name="hide_add_detected">一鍵補充 %1$d 個新偵測到的敏感套件</string>
     <string name="hide_add_recommended_targets">一鍵保護 %1$d 個新偵測到的金融/風控應用</string>
     <string name="hide_applist_desc">在 system_server 內建輕量應用清單隱藏（Android 11+）</string>
@@ -647,7 +621,6 @@
     <string name="tool_status_risk">風險</string>
     <string name="tool_status_warn">提示</string>
     <string name="tool_status_ok">正常</string>
-    <string name="tool_status_residue">有殘留</string>
     <string name="tool_apps_n">%1$d 個應用</string>
     <string name="tool_none">未選擇</string>
     <string name="tool_none_limited">未限制</string>

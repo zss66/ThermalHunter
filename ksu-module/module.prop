@@ -1,6 +1,6 @@
 id=thermalhunter_hide
 name=ThermalHunter Hide
-version=v1.5.2
-versionCode=24
+version=v1.5.5
+versionCode=27
 author=ThermalHunter
 description=Companion non-injecting root hiding module for ThermalHunter (safe resetprop, residue cleanup, SUSFS/TrickyStore sync).

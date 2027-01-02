@@ -50,18 +50,7 @@
     <string name="float_no_heat">No obvious heat sources 👍</string>
     <string name="float_charging">Charging %1$d mA</string>
     <string name="float_module_suffix">%1$s (module)</string>
-    <string name="compat_on">Enabled</string>
-    <string name="compat_off">Not enabled</string>
-    <string name="compat_need_root">Requires root (KSU)</string>
-    <string name="compat_enabled_msg">Enabled: hardened apps will read enforce=0 (the real SELinux state is unchanged)</string>
-    <string name="compat_mount_fail">Mount did not take effect (read back enforce=%1$s, possibly blocked by a kernel hook)</string>
-    <string name="compat_restored">Restored: the enforce file shows the real state again</string>
-    <string name="compat_umount_fail">umount did not take effect, please retry</string>
     <string name="op_failed">Operation failed: %1$s</string>
-    <string name="compat_checking">Checking status…</string>
-    <string name="compat_desc_on">Enabled · shadow active (tap to manage)</string>
-    <string name="compat_desc_off">Not enabled · tap to enable</string>
-    <string name="su_timeout">su timed out</string>
     <string name="drain_bg_abnormal">Abnormal background drain</string>
     <string name="label_colon">%1$s: %2$s</string>
     <string name="drain_channel">Battery drain alerts</string>
@@ -285,7 +274,6 @@
     <string name="tools_sub">System-level fixes and utilities</string>
     <string name="sec_app_compat">App compatibility</string>
     <string name="vpn_hide">Hide VPN</string>
-    <string name="compat_title">Hardened app compatibility fix</string>
     <string name="shot_title">Allow screenshots</string>
     <string name="sec_display">Display</string>
     <string name="refresh_title">Screen refresh rate</string>
@@ -414,15 +402,7 @@
     <string name="refresh_lock_max">Lock %1$dHz (max)</string>
     <string name="refresh_release">Return to system (auto)</string>
     <string name="set_failed">Failed to apply</string>
-    <string name="compat_checking_fix">Checking fix status…</string>
-    <string name="compat_cur_on">Status: enabled (shadow mount active, hardened apps read enforce=0)</string>
-    <string name="compat_cur_off">Status: not enabled</string>
-    <string name="compat_explain">Some hardened apps (e.g. the digital RMB app) crash right after launch on rooted devices: their self-check deliberately crashes when it sees SELinux Enforcing together with root.\n\nThis fix bind-mounts a shadow over /sys/fs/selinux/enforce that reads 0, so the protection treats the environment as non-Enforcing and lets the app run.\n\n· The real SELinux state and access control are completely unchanged\n· Takes effect immediately, no reboot needed\n· Must be re-enabled after a reboot / soft reboot\n· While mounted, tools like getenforce wrongly show Permissive (they read the shadow)\n· Disabling simply unmounts it and fully restores the original</string>
-    <string name="compat_disable">Disable (restore real state)</string>
     <string name="done">Done</string>
-    <string name="compat_enable">Enable fix</string>
-    <string name="enabling">Enabling…</string>
-    <string name="restoring">Restoring…</string>
     <string name="none_selected">No apps selected</string>
     <string name="vpn_enabled_n">On for %1$d apps</string>
     <string name="vpn_sub">Select apps here once; no need to add them to the LSPosed scope</string>
@@ -478,12 +458,6 @@
     <string name="update_view_release">View release on GitHub</string>
     <string name="update_no_browser">No app can open the download link.</string>
     <string name="app_list_failed">Could not load the app list. Reopen this screen to try again.</string>
-    <string name="compat_clean_residue">Clean residue file</string>
-    <string name="compat_desc_residue">Not active · residue file found (tap to clean)</string>
-    <string name="compat_enable_confirm">Enable anyway</string>
-    <string name="compat_enable_warn_msg">This bind-mounts /sys/fs/selinux/enforce to 0 globally, making tools see SELinux as Permissive and exposing a mount anomaly in /proc/self/mountinfo.\n\nThis breaks banking, payment, and Google Pay apps. On KernelSU 3.x, enable selinux_hide instead.\n\nEnable anyway?</string>
-    <string name="compat_enable_warn_title">Enable high-risk compat fix?</string>
-    <string name="compat_residue_warn">Residue file /data/local/tmp/thermalhunter_compat_enforce is still on disk even though the mount is inactive. Cleaning it removes this root/compat signal.</string>
     <string name="hide_add_detected">Add %1$d newly detected sensitive packages</string>
     <string name="hide_add_recommended_targets">Protect %1$d detected financial/RASP apps</string>
     <string name="hide_applist_desc">Built-in lightweight HMA inside system_server (Android 11+)</string>
@@ -647,7 +621,6 @@
     <string name="tool_status_risk">Risk</string>
     <string name="tool_status_warn">Notice</string>
     <string name="tool_status_ok">Normal</string>
-    <string name="tool_status_residue">Residue</string>
     <string name="tool_apps_n">%1$d apps</string>
     <string name="tool_none">None</string>
     <string name="tool_none_limited">None</string>

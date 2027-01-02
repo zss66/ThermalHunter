@@ -50,18 +50,7 @@
     <string name="float_no_heat">Aucune source de chaleur notable 👍</string>
     <string name="float_charging">Charge %1$d mA</string>
     <string name="float_module_suffix">%1$s (module)</string>
-    <string name="compat_on">Activé</string>
-    <string name="compat_off">Non activé</string>
-    <string name="compat_need_root">Nécessite root (KSU)</string>
-    <string name="compat_enabled_msg">Activé : les apps protégées liront enforce=0 (l’état SELinux réel reste inchangé)</string>
-    <string name="compat_mount_fail">Montage sans effet (enforce=%1$s relu, peut-être bloqué par un hook du noyau)</string>
-    <string name="compat_restored">Restauré : le fichier enforce reflète à nouveau l’état réel</string>
-    <string name="compat_umount_fail">umount sans effet, réessayez</string>
     <string name="op_failed">Échec de l’opération : %1$s</string>
-    <string name="compat_checking">Vérification de l’état…</string>
-    <string name="compat_desc_on">Activé · masque actif (touchez pour gérer)</string>
-    <string name="compat_desc_off">Non activé · touchez pour activer</string>
-    <string name="su_timeout">Délai su dépassé</string>
     <string name="drain_bg_abnormal">Consommation anormale en arrière-plan</string>
     <string name="label_colon">%1$s : %2$s</string>
     <string name="drain_channel">Alertes de consommation</string>
@@ -285,7 +274,6 @@
     <string name="tools_sub">Correctifs système et utilitaires</string>
     <string name="sec_app_compat">Compatibilité des apps</string>
     <string name="vpn_hide">Masquer le VPN</string>
-    <string name="compat_title">Correctif pour apps protégées</string>
     <string name="shot_title">Autoriser les captures d’écran</string>
     <string name="sec_display">Affichage</string>
     <string name="refresh_title">Fréquence d’affichage</string>
@@ -414,15 +402,7 @@
     <string name="refresh_lock_max">Verrouiller %1$d Hz (max)</string>
     <string name="refresh_release">Rendre au système (auto)</string>
     <string name="set_failed">Échec du réglage</string>
-    <string name="compat_checking_fix">Vérification de l’état du correctif…</string>
-    <string name="compat_cur_on">État : activé (montage masque actif, les apps protégées lisent enforce=0)</string>
-    <string name="compat_cur_off">État : non activé</string>
-    <string name="compat_explain">Certaines apps protégées (par ex. l’app du yuan numérique) plantent dès le lancement sur un appareil rooté : leur auto-vérification plante volontairement si elle voit SELinux en Enforcing avec root.\n\nCe correctif masque /sys/fs/selinux/enforce par un bind-mount qui renvoie 0 ; la protection croit l’environnement non Enforcing et laisse l’app démarrer.\n\n· L’état SELinux réel et le contrôle d’accès restent inchangés\n· Effet immédiat, sans redémarrage\n· À réactiver après un redémarrage / redémarrage logiciel\n· Pendant le montage, getenforce et autres affichent à tort Permissive (ils lisent le masque)\n· Désactiver démonte simplement le masque et tout est restauré</string>
-    <string name="compat_disable">Désactiver (rétablir l’état réel)</string>
     <string name="done">Terminé</string>
-    <string name="compat_enable">Activer le correctif</string>
-    <string name="enabling">Activation…</string>
-    <string name="restoring">Restauration…</string>
     <string name="none_selected">Aucune app sélectionnée</string>
     <string name="vpn_enabled_n">Activé pour %1$d apps</string>
     <string name="vpn_sub">Cochez ici une fois, inutile de les ajouter à la portée LSPosed</string>
@@ -478,12 +458,6 @@
     <string name="update_view_release">Voir la version sur GitHub</string>
     <string name="update_no_browser">Aucune application ne peut ouvrir le lien de téléchargement.</string>
     <string name="app_list_failed">Impossible de charger la liste des applications. Rouvrez cet écran.</string>
-    <string name="compat_clean_residue">Nettoyer le fichier résiduel</string>
-    <string name="compat_desc_residue">Inactif · fichier résiduel détecté (touchez pour nettoyer)</string>
-    <string name="compat_enable_confirm">Activer quand même</string>
-    <string name="compat_enable_warn_msg">Cela monte globalement /sys/fs/selinux/enforce sur 0 (Permissive) et laisse une anomalie visible dans /proc/self/mountinfo.\n\nCela bloque les apps bancaires et Google Pay. Sur KernelSU 3.x, activez plutôt selinux_hide.\n\nActiver quand même ?</string>
-    <string name="compat_enable_warn_title">Activer ce correctif à haut risque ?</string>
-    <string name="compat_residue_warn">Le montage est inactif mais /data/local/tmp/thermalhunter_compat_enforce est encore présent. Nettoyez-le.</string>
     <string name="hide_add_detected">Ajouter %1$d paquets sensibles détectés</string>
     <string name="hide_add_recommended_targets">Protéger %1$d apps financières/RASP détectées</string>
     <string name="hide_applist_desc">HMA léger intégré dans system_server (Android 11+)</string>
@@ -647,7 +621,6 @@
     <string name="tool_status_risk">Risque</string>
     <string name="tool_status_warn">Alerte</string>
     <string name="tool_status_ok">Normal</string>
-    <string name="tool_status_residue">Résidu</string>
     <string name="tool_apps_n">%1$d apps</string>
     <string name="tool_none">Aucune</string>
     <string name="tool_none_limited">Aucune</string>

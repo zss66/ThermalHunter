@@ -113,8 +113,8 @@ public class MainActivity extends Activity implements Monitor.Listener {
     private DrainPage drainPage;
     private LinearLayout settingsBody;
     private TextView settingsConnDesc, settingsModeVal;
-    private TextView toolHideDesc, toolVpnDesc, toolCompatDesc, toolShotDesc, toolLimitsDesc, toolFloatDesc, toolRefreshDesc;
-    private TextView toolHideVal, toolVpnVal, toolCompatVal, toolShotVal, toolLimitsVal, toolRefreshVal;
+    private TextView toolHideDesc, toolVpnDesc, toolShotDesc, toolLimitsDesc, toolFloatDesc, toolRefreshDesc;
+    private TextView toolHideVal, toolVpnVal, toolShotVal, toolLimitsVal, toolRefreshVal;
     private Switch toolFloatSwitch;
     private boolean syncingFloatSwitch;
     private final EntityAdapter adapter = new EntityAdapter();
@@ -631,14 +631,11 @@ public class MainActivity extends Activity implements Monitor.Listener {
         toolHideVal = toolValText();
         toolVpnDesc = toolSubText("");
         toolVpnVal = toolValText();
-        toolCompatDesc = toolSubText(L.s(R.string.compat_checking));
-        toolCompatVal = toolValText();
         toolShotDesc = toolSubText("");
         toolShotVal = toolValText();
         col.addView(toolGroupCard(
                 toolRow(R.drawable.ic_shield, L.s(R.string.hide_title), toolHideDesc, toolHideVal, () -> rootHideUi.open()),
                 toolRow(R.drawable.ic_vpn, L.s(R.string.vpn_hide), toolVpnDesc, toolVpnVal, this::openVpnHidePicker),
-                toolRow(R.drawable.ic_compat, L.s(R.string.compat_title), toolCompatDesc, toolCompatVal, this::openCompatSheet),
                 toolRow(R.drawable.ic_shot, L.s(R.string.shot_title), toolShotDesc, toolShotVal, this::openShotPicker)
         ));
 
@@ -691,10 +688,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
                 }
             });
         }
-        CompatFix.query((ok, msg, st) -> {
-            if (isFinishing() || isDestroyed()) return;
-            updateCompatTool(ok, st);
-        });
         mon.call("APP_LIMITS_LIST", r -> {
             if (isFinishing() || isDestroyed() || toolLimitsDesc == null) return;
             if (!r.optBoolean("ok")) {
@@ -767,24 +760,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
         setToolSub(toolShotDesc, "", u.dim);
         if (n > 0) setToolVal(toolShotVal, L.s(R.string.tool_apps_n, n), u.accent, true);
         else setToolVal(toolShotVal, L.s(R.string.tool_none), u.dim, false);
-    }
-
-    private void updateCompatTool(boolean ok, CompatFix.Status st) {
-        if (!ok) {
-            setToolSub(toolCompatDesc, L.s(R.string.need_root_tap), u.dim);
-            setToolVal(toolCompatVal, "", u.dim, false);
-            return;
-        }
-        if (st != null && st.active) {
-            setToolSub(toolCompatDesc, L.s(R.string.compat_desc_on), u.dim);
-            setToolVal(toolCompatVal, L.s(R.string.compat_on), u.warn, true);
-        } else if (st != null && st.residueExists) {
-            setToolSub(toolCompatDesc, L.s(R.string.compat_desc_residue), u.warn);
-            setToolVal(toolCompatVal, L.s(R.string.tool_status_residue), u.warn, true);
-        } else {
-            setToolSub(toolCompatDesc, "", u.dim);
-            setToolVal(toolCompatVal, L.s(R.string.compat_off), u.dim, false);
-        }
     }
 
     private void updateLimitsTool(int n) {
@@ -2142,56 +2117,6 @@ public class MainActivity extends Activity implements Monitor.Listener {
         mon.call("REFRESH_SET " + fps, r ->
                 snack(r.optBoolean("ok") ? r.optString("msg") : (r.has("error") ? r.optString("error") : L.s(R.string.set_failed)),
                         r.optBoolean("ok")));
-    }
-
-    // ------------------------------------------------------------------ 加固应用兼容修复
-
-    private void openCompatSheet() {
-        snack(L.s(R.string.compat_checking_fix), true);
-        CompatFix.query((ok, msg, st) -> {
-            if (isFinishing() || isDestroyed()) return;
-            snack.setVisibility(View.GONE);
-            if (!ok || st == null) {
-                snack(msg, false);
-                updateCompatTool(false, null);
-                return;
-            }
-            Sheet s = new Sheet(this, u).groupedSurface().title(L.s(R.string.compat_title),
-                    L.s(st.active ? R.string.compat_cur_on : R.string.compat_cur_off));
-            if (!st.active && st.residueExists) {
-                s.add(s.diagCard(null, java.util.Collections.singletonList(L.s(R.string.compat_residue_warn))),
-                        Ui.lp(-1, -2, 0, 0, 0, u.dp(10)));
-            }
-            s.add(sheetTextCard(s, L.s(R.string.compat_explain), u.dim), Ui.lp(-1, -2, 0, 0, 0, 0));
-            if (st.active) {
-                s.actionRow(Sheet.Btn.of(L.s(R.string.compat_disable), Sheet.DANGER, () -> runCompat(false)));
-            } else if (st.residueExists) {
-                s.actionRow(
-                        Sheet.Btn.of(L.s(R.string.compat_clean_residue), Sheet.PRIMARY, () -> runCompat(false)),
-                        Sheet.Btn.of(L.s(R.string.compat_enable), Sheet.DANGER, () ->
-                                confirm(L.s(R.string.compat_enable_warn_title),
-                                        L.s(R.string.compat_enable_warn_msg),
-                                        L.s(R.string.compat_enable_confirm),
-                                        () -> runCompat(true)))
-                );
-            } else {
-                s.actionRow(Sheet.Btn.of(L.s(R.string.compat_enable), Sheet.DANGER, () ->
-                        confirm(L.s(R.string.compat_enable_warn_title),
-                                L.s(R.string.compat_enable_warn_msg),
-                                L.s(R.string.compat_enable_confirm),
-                                () -> runCompat(true))));
-            }
-            s.show();
-        });
-    }
-
-    private void runCompat(boolean enable) {
-        snack(L.s(enable ? R.string.enabling : R.string.restoring), true);
-        CompatFix.set(enable, (ok, msg, st) -> {
-            if (isFinishing() || isDestroyed()) return;
-            snack(msg, ok);
-            updateCompatTool(ok || st != null, st);
-        });
     }
 
     // ------------------------------------------------------------------ VPN 隐身

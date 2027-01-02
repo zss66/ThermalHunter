@@ -50,18 +50,7 @@
     <string name="float_no_heat">Явных источников нагрева нет 👍</string>
     <string name="float_charging">Зарядка %1$d мА</string>
     <string name="float_module_suffix">%1$s (модуль)</string>
-    <string name="compat_on">Включено</string>
-    <string name="compat_off">Не включено</string>
-    <string name="compat_need_root">Требуются права root (KSU)</string>
-    <string name="compat_enabled_msg">Включено: защищённые приложения будут читать enforce=0 (реальное состояние SELinux не меняется)</string>
-    <string name="compat_mount_fail">Монтирование не сработало (прочитано enforce=%1$s, возможно, мешает хук ядра)</string>
-    <string name="compat_restored">Восстановлено: файл enforce снова показывает реальное состояние</string>
-    <string name="compat_umount_fail">umount не сработал, повторите попытку</string>
     <string name="op_failed">Операция не удалась: %1$s</string>
-    <string name="compat_checking">Проверка состояния…</string>
-    <string name="compat_desc_on">Включено · подмена активна (нажмите для управления)</string>
-    <string name="compat_desc_off">Не включено · нажмите, чтобы включить</string>
-    <string name="su_timeout">Тайм-аут su</string>
     <string name="drain_bg_abnormal">Аномальный фоновый расход</string>
     <string name="label_colon">%1$s: %2$s</string>
     <string name="drain_channel">Оповещения о расходе батареи</string>
@@ -285,7 +274,6 @@
     <string name="tools_sub">Системные исправления и утилиты</string>
     <string name="sec_app_compat">Совместимость приложений</string>
     <string name="vpn_hide">Скрыть VPN</string>
-    <string name="compat_title">Исправление для защищённых приложений</string>
     <string name="shot_title">Снять запрет скриншотов</string>
     <string name="sec_display">Экран</string>
     <string name="refresh_title">Частота обновления</string>
@@ -414,15 +402,7 @@
     <string name="refresh_lock_max">Зафиксировать %1$d Гц (макс.)</string>
     <string name="refresh_release">Вернуть системе (авто)</string>
     <string name="set_failed">Не удалось применить</string>
-    <string name="compat_checking_fix">Проверка состояния исправления…</string>
-    <string name="compat_cur_on">Сейчас: включено (подмена смонтирована, защищённые приложения читают enforce=0)</string>
-    <string name="compat_cur_off">Сейчас: не включено</string>
-    <string name="compat_explain">Некоторые защищённые приложения (например, цифровой юань) падают сразу после запуска на устройствах с root: их самопроверка намеренно завершает работу, если видит SELinux Enforcing вместе с root.\n\nИсправление монтирует (bind-mount) поверх /sys/fs/selinux/enforce подменный файл со значением 0, и защита считает среду не-Enforcing и пропускает запуск.\n\n· Реальное состояние SELinux и контроль доступа не меняются\n· Действует сразу, перезагрузка не нужна\n· После перезагрузки / мягкой перезагрузки нужно включить снова\n· Пока подмена смонтирована, getenforce и т. п. ошибочно показывают Permissive (читают подмену)\n· Отключение — просто umount, всё полностью восстанавливается</string>
-    <string name="compat_disable">Отключить (вернуть реальное состояние)</string>
     <string name="done">Готово</string>
-    <string name="compat_enable">Включить исправление</string>
-    <string name="enabling">Включение…</string>
-    <string name="restoring">Восстановление…</string>
     <string name="none_selected">Приложения не выбраны</string>
     <string name="vpn_enabled_n">Включено для %1$d прил.</string>
     <string name="vpn_sub">Достаточно отметить здесь, добавлять в область LSPosed не нужно</string>
@@ -478,12 +458,6 @@
     <string name="update_view_release">Открыть выпуск на GitHub</string>
     <string name="update_no_browser">Нет приложения для открытия ссылки на скачивание.</string>
     <string name="app_list_failed">Не удалось загрузить список приложений. Откройте этот экран снова.</string>
-    <string name="compat_clean_residue">Удалить остаточный файл</string>
-    <string name="compat_desc_residue">Не активен · найден остаточный файл (нажмите для очистки)</string>
-    <string name="compat_enable_confirm">Всё равно включить</string>
-    <string name="compat_enable_warn_msg">Это глобально подменит /sys/fs/selinux/enforce на Permissive (0) и добавит заметную запись в /proc/self/mountinfo.\n\nЭто ломает банки и Google Pay. В KernelSU 3.x рекомендуется включить selinux_hide вместо этого.\n\nВсё равно включить?</string>
-    <string name="compat_enable_warn_title">Включить рискованное исправление?</string>
-    <string name="compat_residue_warn">Монтирование не активно, но файл /data/local/tmp/thermalhunter_compat_enforce остался. Рекомендуется удалить его.</string>
     <string name="hide_add_detected">Добавить найденные чувствительные пакеты (%1$d)</string>
     <string name="hide_add_recommended_targets">Защитить найденные фин./RASP приложения (%1$d)</string>
     <string name="hide_applist_desc">Встроенный облегчённый HMA в system_server (Android 11+)</string>
@@ -647,7 +621,6 @@
     <string name="tool_status_risk">Риск</string>
     <string name="tool_status_warn">Внимание</string>
     <string name="tool_status_ok">Норма</string>
-    <string name="tool_status_residue">Остаток</string>
     <string name="tool_apps_n">%1$d прил.</string>
     <string name="tool_none">Нет</string>
     <string name="tool_none_limited">Нет</string>
