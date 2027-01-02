@@ -612,11 +612,16 @@ public class RootHidePolicyTest {
         assertEquals("logcat_cleanup", RootHidePolicy.classifyTrickyProc(
                 "sh /data/adb/modules/tricky_store/logcat_cleanup.sh"));
 
-        // Must NEVER match Zygisk companion, aswatcher, grep/awk, or ThermalHunter itself
+        // Must NEVER match Zygisk companion, aswatcher, busybox/toybox readers, logcat, sh -c, or ThermalHunter
         assertNull(RootHidePolicy.classifyTrickyProc("zn-zygisk-companion64 tricky_store"));
         assertNull(RootHidePolicy.classifyTrickyProc("/data/adb/modules/tricky_store/bin/arm64-v8a/aswatcher"));
         assertNull(RootHidePolicy.classifyTrickyProc("com.thermalhunter"));
         assertNull(RootHidePolicy.classifyTrickyProc("grep -E /data/adb/modules/tricky_store/service.sh"));
+        assertNull(RootHidePolicy.classifyTrickyProc("busybox grep /data/adb/modules/tricky_store/service.sh"));
+        assertNull(RootHidePolicy.classifyTrickyProc("toybox pgrep -f /data/adb/modules/tricky_store/service.sh"));
+        assertNull(RootHidePolicy.classifyTrickyProc("sh -c cat /data/adb/modules/tricky_store/service.sh"));
+        assertNull(RootHidePolicy.classifyTrickyProc("tail -f /data/adb/modules/tricky_store/service.sh"));
+        assertNull(RootHidePolicy.classifyTrickyProc("logcat -s TEESimulator"));
         assertNull(RootHidePolicy.classifyTrickyProc("awk /tricky_store/"));
         assertNull(RootHidePolicy.classifyTrickyProc(""));
         assertNull(RootHidePolicy.classifyTrickyProc(null));
@@ -656,8 +661,17 @@ public class RootHidePolicyTest {
         );
         assertTrue(RootHidePolicy.evaluateTrickyProcs(stackedSup).runaway);
 
-        // Multiple TEESimulators -> runaway
+        // Multiple TEESimulators, daemons, injectors, or logcat_cleanup scripts -> runaway
         assertTrue(RootHidePolicy.evaluateTrickyProcs(Arrays.asList("TEESimulator", "TEESimulator")).runaway);
+        assertTrue(RootHidePolicy.evaluateTrickyProcs(Arrays.asList(
+                "/data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store",
+                "/data/adb/modules/tricky_store/daemon /data/adb/modules/tricky_store")).runaway);
+        assertTrue(RootHidePolicy.evaluateTrickyProcs(Arrays.asList(
+                "/data/adb/modules/tricky_store/inject a",
+                "/data/adb/modules/tricky_store/inject b")).runaway);
+        assertTrue(RootHidePolicy.evaluateTrickyProcs(Arrays.asList(
+                "sh /data/adb/modules/tricky_store/logcat_cleanup.sh",
+                "sh /data/adb/modules/tricky_store/logcat_cleanup.sh")).runaway);
 
         // Null / empty
         assertFalse(RootHidePolicy.evaluateTrickyProcs(null).runaway);
@@ -749,5 +763,24 @@ public class RootHidePolicyTest {
         RootHidePolicy.KeystoreHealthEval ignoredOldPid = RootHidePolicy.evaluateKeystoreHealth(
                 36, 29806, 1000L, 1200L, 0, oldPidLockedOnly, null);
         assertEquals("ok", ignoredOldPid.level);
+
+        // Threadtime line from another PID containing "(29806):" in message must NOT match PID 29806
+        String spoofedThreadtime = "01-02 13:40:26.470 12345 12345 E othertag: fake(29806): Error::Rc(r#LOCKED)\n";
+        assertEquals("ok", RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 1000L, 1200L, 0, spoofedThreadtime, null).level);
+
+        // LOCKED occurring AFTER an earlier unlock on the SAME PID -> bad again
+        String lockedAfterUnlock = unlockedAfter
+                + "E/keystore2(29806):     3: Error::Rc(r#LOCKED)\n";
+        assertEquals("bad", RootHidePolicy.evaluateKeystoreHealth(
+                36, 29806, 129265556L, 124337163L, 3, lockedAfterUnlock, "29806:129265556").level);
+
+        // Android 12-13 on_lock_screen_event UNLOCK with password clears LOCKED
+        String api31Unlocked = briefLocked
+                + "I/keystore2(29806): authorization.rs:92 - on_lock_screen_event(LockScreenEvent::UNLOCK, user_id=0, password.is_some()=true)\n";
+        RootHidePolicy.KeystoreHealthEval api31Eval = RootHidePolicy.evaluateKeystoreHealth(
+                31, 29806, 129265556L, 124337163L, 1, api31Unlocked, null);
+        assertEquals("ok", api31Eval.level);
+        assertTrue(api31Eval.shouldPersistUnlockedStamp);
     }
 }

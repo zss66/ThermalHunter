@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
@@ -594,7 +595,8 @@ final class RootHide {
     }
 
     static JSONObject buildTrickyRunawayCheck(RootHidePolicy.TrickyProcEval eval) throws JSONException {
-        int subProcs = eval.supervisorCount + eval.daemonCount + eval.teesimCount + eval.injectCount;
+        int subProcs = eval.supervisorCount + eval.daemonCount + eval.teesimCount
+                + eval.injectCount + eval.logcatCleanupCount;
         return makeCheck("trickystore", "bad",
                 T.k("r_diag_tricky_title"),
                 T.k("r_diag_tricky_runaway",
@@ -989,26 +991,36 @@ final class RootHide {
     static int cleanupTrickyDaemons() {
         int selfPid = Os.getpid();
         Set<Integer> killed = new LinkedHashSet<>();
-        killTrickyPass(selfPid, killed, true);
-        killTrickyPass(selfPid, killed, false);
+        killTrickyByOrder(selfPid, killed);
         if (!killed.isEmpty()) {
             try {
                 Thread.sleep(150L);
             } catch (InterruptedException ignored) {
             }
-            killTrickyPass(selfPid, killed, true);
-            killTrickyPass(selfPid, killed, false);
+            killTrickyByOrder(selfPid, killed);
         }
         return killed.size();
     }
 
-    private static void killTrickyPass(int selfPid, Set<Integer> killed, boolean servicesOnly) {
+    /** Signals watchdogs first, then supervisors, then leaf daemons/injectors to prevent respawns. */
+    private static void killTrickyByOrder(int selfPid, Set<Integer> killed) {
         ProcSnapshot snap = scanProcSnapshot();
+        killMatchingKinds(snap, selfPid, killed, "service");
+        killMatchingKinds(snap, selfPid, killed, "supervisor");
+        killMatchingKinds(snap, selfPid, killed, null);
+    }
+
+    private static void killMatchingKinds(
+            ProcSnapshot snap, int selfPid, Set<Integer> killed, String onlyKind) {
         for (Map.Entry<Integer, String> e : snap.trickyPidKinds.entrySet()) {
             int pid = e.getKey();
-            if (pid <= 1 || pid == selfPid) continue;
-            boolean isSvc = "service".equals(e.getValue());
-            if (servicesOnly != isSvc) continue;
+            if (pid <= 2 || pid == selfPid) continue;
+            String kind = e.getValue();
+            if (onlyKind != null) {
+                if (!onlyKind.equals(kind)) continue;
+            } else if ("service".equals(kind) || "supervisor".equals(kind)) {
+                continue;
+            }
             try {
                 Os.kill(pid, 9);
                 killed.add(pid);
@@ -1106,6 +1118,8 @@ final class RootHide {
 
     private static String readKeystoreLogcat(int keystorePid) {
         Process p = null;
+        Thread killer = null;
+        AtomicBoolean done = new AtomicBoolean(false);
         try {
             p = new ProcessBuilder(
                     "logcat", "-d", "-v", "brief",
@@ -1114,22 +1128,31 @@ final class RootHide {
                     .redirectErrorStream(true)
                     .start();
             p.getOutputStream().close();
+            final Process proc = p;
+            killer = new Thread(() -> {
+                try {
+                    Thread.sleep(4_000L);
+                    if (!done.get() && proc.isAlive()) {
+                        proc.destroyForcibly();
+                    }
+                } catch (InterruptedException ignored) {
+                }
+            }, "th-ks-logcat-timeout");
+            killer.setDaemon(true);
+            killer.start();
+
             Deque<String> kept = new ArrayDeque<>(256);
             try (BufferedReader br = new BufferedReader(
                     new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8), 8192)) {
                 String line;
                 while ((line = br.readLine()) != null) {
-                    if (line.contains("LOCKED")
-                            || line.contains("super decryption key")
-                            || line.contains("Device is locked")
-                            || line.contains("unlock_user(")
-                            || line.contains("on_device_unlocked(")) {
+                    if (RootHidePolicy.isRelevantKeystoreLogLine(line)) {
                         if (kept.size() >= 256) kept.removeFirst();
                         kept.addLast(line);
                     }
                 }
             }
-            p.waitFor(5, TimeUnit.SECONDS);
+            p.waitFor(1, TimeUnit.SECONDS);
             StringBuilder sb = new StringBuilder();
             for (String line : kept) {
                 sb.append(line).append('\n');
@@ -1138,7 +1161,9 @@ final class RootHide {
         } catch (Throwable ignored) {
             return "";
         } finally {
-            if (p != null) p.destroy();
+            done.set(true);
+            if (killer != null) killer.interrupt();
+            if (p != null && p.isAlive()) p.destroyForcibly();
         }
     }
 

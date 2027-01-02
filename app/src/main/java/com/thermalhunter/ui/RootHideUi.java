@@ -75,6 +75,7 @@ final class RootHideUi {
     private int sessionId;
     private boolean screenOpen;
     private boolean busy;
+    private boolean pendingRefresh;
     private JSONObject lastDiag;
     private JSONObject stateConfig;
     private String lastSummary;
@@ -123,6 +124,7 @@ final class RootHideUi {
         final int sid = ++sessionId;
         screenOpen = true;
         busy = true;
+        pendingRefresh = false;
         lastDiag = null;
         stateConfig = null;
 
@@ -187,6 +189,7 @@ final class RootHideUi {
             sessionId++;
             screenOpen = false;
             busy = false;
+            pendingRefresh = false;
             dialog = null;
             content = null;
             dialogSnack = null;
@@ -199,7 +202,12 @@ final class RootHideUi {
 
     /** Refreshes diagnostics when the dashboard is open (e.g. after returning from PIN lockscreen unlock). */
     void refreshIfOpen() {
-        if (!screenOpen || busy || dialog == null || !dialog.isShowing()) return;
+        if (!screenOpen || dialog == null || !dialog.isShowing()) return;
+        if (busy) {
+            pendingRefresh = true;
+            return;
+        }
+        pendingRefresh = false;
         busy = true;
         refreshDiag(sessionId);
     }
@@ -210,6 +218,7 @@ final class RootHideUi {
         sessionId++;
         screenOpen = false;
         busy = false;
+        pendingRefresh = false;
         Dialog d = dialog;
         dialog = null;
         content = null;
@@ -249,17 +258,22 @@ final class RootHideUi {
             busy = false;
             if (!r.optBoolean("ok")) {
                 renderError(r.optString("error", L.s(R.string.need_root_tap)), sid);
-                return;
+            } else {
+                lastDiag = r;
+                JSONObject sum = r.optJSONObject("summary");
+                lastSummary = formatSummary(sum);
+                lastSummaryCounts = extractSummaryCounts(sum);
+                lastSummaryAtMs = android.os.SystemClock.elapsedRealtime();
+                JSONObject cfg = r.optJSONObject("config");
+                if (cfg != null) stateConfig = copyJson(cfg);
+                renderDiag(r, sid);
+                if (onSummaryChanged != null) onSummaryChanged.run();
             }
-            lastDiag = r;
-            JSONObject sum = r.optJSONObject("summary");
-            lastSummary = formatSummary(sum);
-            lastSummaryCounts = extractSummaryCounts(sum);
-            lastSummaryAtMs = android.os.SystemClock.elapsedRealtime();
-            JSONObject cfg = r.optJSONObject("config");
-            if (cfg != null) stateConfig = copyJson(cfg);
-            renderDiag(r, sid);
-            if (onSummaryChanged != null) onSummaryChanged.run();
+            if (pendingRefresh && !isStale(sid)) {
+                pendingRefresh = false;
+                busy = true;
+                refreshDiag(sid);
+            }
         });
     }
 

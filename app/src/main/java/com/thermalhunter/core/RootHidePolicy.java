@@ -908,43 +908,65 @@ public final class RootHidePolicy {
         if (tokens.length == 0) {
             return null;
         }
+        int idx = 0;
         String exe = basename(tokens[0]);
-        if (exe.startsWith("zn-zygisk-companion")
-                || "grep".equals(exe) || "egrep".equals(exe) || "fgrep".equals(exe)
-                || "awk".equals(exe) || "sed".equals(exe) || "ps".equals(exe)
-                || "pgrep".equals(exe) || "pkill".equals(exe) || "pidof".equals(exe)) {
-            return null;
+        if (("busybox".equals(exe) || "toybox".equals(exe)) && tokens.length > 1) {
+            idx = 1;
+            exe = basename(tokens[1]);
         }
-        boolean mentionsTrickyDir = trimmed.contains("/tricky_store/");
-        if ("supervisor".equals(exe) && mentionsTrickyDir) {
+        String target = tokens[idx];
+        if (target.endsWith("/tricky_store/supervisor")
+                || ("supervisor".equals(exe) && trimmed.contains("/tricky_store/"))) {
             return "supervisor";
         }
-        for (String tok : tokens) {
-            if (tok.endsWith("/tricky_store/supervisor")) {
-                return "supervisor";
+        if (target.endsWith("/tricky_store/inject")) {
+            return "inject";
+        }
+        if ("TEESimulator".equals(exe)
+                || (exe.startsWith("app_process")
+                && (trimmed.contains("org.matrix.TEESimulator.App")
+                || trimmed.contains("--nice-name=TEESimulator")))) {
+            return "teesim";
+        }
+        String script = target;
+        if (isShellExe(exe)) {
+            script = nextShellScriptArg(tokens, idx);
+            if (script == null) {
+                return null;
             }
         }
-        for (String tok : tokens) {
-            if (tok.endsWith("/tricky_store/service.sh")) {
-                return "service";
-            }
-            if (tok.endsWith("/tricky_store/logcat_cleanup.sh")) {
-                return "logcat_cleanup";
-            }
-            if (tok.endsWith("/tricky_store/inject")) {
-                return "inject";
-            }
-            if ("TEESimulator".equals(tok)
-                    || tok.endsWith("/TEESimulator")
-                    || "org.matrix.TEESimulator.App".equals(tok)
-                    || "--nice-name=TEESimulator".equals(tok)) {
-                return "teesim";
-            }
+        if (script.endsWith("/tricky_store/service.sh")) {
+            return "service";
         }
-        for (String tok : tokens) {
-            if (tok.endsWith("/tricky_store/daemon")) {
-                return "daemon";
+        if (script.endsWith("/tricky_store/logcat_cleanup.sh")) {
+            return "logcat_cleanup";
+        }
+        if (script.endsWith("/tricky_store/daemon")) {
+            return "daemon";
+        }
+        return null;
+    }
+
+    private static boolean isShellExe(String exe) {
+        return "sh".equals(exe) || "ash".equals(exe) || "dash".equals(exe)
+                || "bash".equals(exe) || "mksh".equals(exe);
+    }
+
+    /** Returns the script path executed by a shell, or null for `-c` inline commands or missing arg. */
+    private static String nextShellScriptArg(String[] tokens, int shellIdx) {
+        for (int i = shellIdx + 1; i < tokens.length; i++) {
+            String tok = tokens[i];
+            if (tok.isEmpty()) continue;
+            if ("--".equals(tok)) {
+                return i + 1 < tokens.length ? tokens[i + 1] : null;
             }
+            if (tok.startsWith("-")) {
+                if (tok.indexOf('c') >= 0 || tok.indexOf('o') >= 0) {
+                    return null;
+                }
+                continue;
+            }
+            return tok;
         }
         return null;
     }
@@ -997,7 +1019,7 @@ public final class RootHidePolicy {
             return -1L;
         }
         int rp = statLine.lastIndexOf(')');
-        if (rp < 0 || rp + 2 >= statLine.length()) {
+        if (rp < 0 || rp + 2 >= statLine.length() || statLine.charAt(rp + 1) != ' ') {
             return -1L;
         }
         String[] fields = statLine.substring(rp + 2).trim().split("\\s+");
@@ -1070,6 +1092,13 @@ public final class RootHidePolicy {
             return false;
         }
         String pidStr = Integer.toString(pid);
+        // Threadtime format first: "01-02 13:55:25.364 29806 29806 I keystore2: ..."
+        // Returning early prevents a different PID's message body containing "(<pid>):" from matching.
+        if (line.length() > 24 && line.charAt(2) == '-' && line.charAt(5) == ' '
+                && Character.isDigit(line.charAt(0)) && Character.isDigit(line.charAt(1))) {
+            String[] parts = line.trim().split("\\s+", 6);
+            return parts.length >= 5 && pidStr.equals(parts[2]);
+        }
         // Brief / time format: "I/keystore2(29806): ..." or "01-02 13:55:25.364 I/keystore2(29806): ..."
         int colon = line.indexOf("):");
         if (colon > 2 && colon < 64) {
@@ -1078,12 +1107,12 @@ public final class RootHidePolicy {
                 return true;
             }
         }
-        // Threadtime format: "01-02 13:55:25.364 29806 29806 I keystore2: ..."
-        if (line.length() > 24 && line.charAt(2) == '-' && line.charAt(5) == ' ') {
-            String[] parts = line.trim().split("\\s+", 6);
-            return parts.length >= 5 && pidStr.equals(parts[2]);
-        }
         return false;
+    }
+
+    /** Returns true if a keystore2 log line carries a LOCKED error or user-0 LSKF unlock signal. */
+    public static boolean isRelevantKeystoreLogLine(String line) {
+        return line != null && (isKeystoreLockedLine(line) || isKeystoreUser0UnlockedLine(line));
     }
 
     private static boolean isKeystoreLockedLine(String line) {
@@ -1095,6 +1124,10 @@ public final class RootHidePolicy {
     private static boolean isKeystoreUser0UnlockedLine(String line) {
         return line.contains("unlock_user(user=0)")
                 || (line.contains("on_device_unlocked")
+                && line.contains("user_id=0")
+                && line.contains("password.is_some()=true"))
+                || (line.contains("on_lock_screen_event")
+                && line.contains("UNLOCK")
                 && line.contains("user_id=0")
                 && line.contains("password.is_some()=true"));
     }
