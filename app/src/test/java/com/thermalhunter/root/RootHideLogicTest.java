@@ -418,6 +418,53 @@ public class RootHideLogicTest {
         assertEquals("", ok.getString("fixAction"));
     }
 
+    @Test
+    public void buildTrickyRunawayCheckReturnsBadWithCleanActionAndNoReboot() throws Exception {
+        RootHidePolicy.TrickyProcEval eval = new RootHidePolicy.TrickyProcEval(14, 54, 0, 9, 0, 2);
+        JSONObject check = RootHide.buildTrickyRunawayCheck(eval);
+        assertEquals("trickystore", check.getString("id"));
+        assertEquals("bad", check.getString("level"));
+        assertEquals("HIDE_FIX_TRICKY_CLEAN", check.getString("fixAction"));
+        assertFalse(check.getString("fixLabel").isEmpty());
+        assertFalse(check.getBoolean("needsSoftReboot"));
+        assertTrue(check.getString("detail").contains("79"));
+    }
+
+    @Test
+    public void buildKeystoreHealthCheckMapsLockedRestartedAndOkStates() throws Exception {
+        JSONObject locked = RootHide.buildKeystoreHealthCheck(
+                new RootHidePolicy.KeystoreHealthEval("bad", "locked", 3, false));
+        assertEquals("keystore_health", locked.getString("id"));
+        assertEquals("bad", locked.getString("level"));
+        assertEquals("HIDE_FIX_KEYSTORE_RECOVER", locked.getString("fixAction"));
+        assertFalse(locked.getString("fixLabel").isEmpty());
+        assertFalse(locked.getBoolean("needsSoftReboot"));
+
+        JSONObject restarted = RootHide.buildKeystoreHealthCheck(
+                new RootHidePolicy.KeystoreHealthEval("warn", "restarted", 2, false));
+        assertEquals("keystore_health", restarted.getString("id"));
+        assertEquals("warn", restarted.getString("level"));
+        assertEquals("HIDE_FIX_KEYSTORE_RECOVER", restarted.getString("fixAction"));
+        assertFalse(restarted.getString("fixLabel").isEmpty());
+        assertFalse(restarted.getBoolean("needsSoftReboot"));
+
+        JSONObject okClean = RootHide.buildKeystoreHealthCheck(
+                new RootHidePolicy.KeystoreHealthEval("ok", "ok", 0, false));
+        assertEquals("ok", okClean.getString("level"));
+        assertEquals("", okClean.getString("fixAction"));
+        assertEquals("", okClean.getString("fixLabel"));
+
+        JSONObject okRecovered = RootHide.buildKeystoreHealthCheck(
+                new RootHidePolicy.KeystoreHealthEval("ok", "ok", 3, false));
+        assertEquals("ok", okRecovered.getString("level"));
+        assertEquals("", okRecovered.getString("fixAction"));
+
+        JSONObject na = RootHide.buildKeystoreHealthCheck(
+                new RootHidePolicy.KeystoreHealthEval("ok", "na", 0, false));
+        assertEquals("ok", na.getString("level"));
+        assertEquals("", na.getString("fixAction"));
+    }
+
     private static void createZip(File out, String... entries) throws Exception {
         try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(out))) {
             for (String e : entries) {

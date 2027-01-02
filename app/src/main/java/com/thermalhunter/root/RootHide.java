@@ -10,14 +10,18 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -26,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
@@ -48,6 +53,7 @@ final class RootHide {
     static final String TARGETS_LIST = MOD_DATA_DIR + "/targets.list";
     static final String STATUS_JSON = MOD_DATA_DIR + "/status.json";
     static final String BOOT_MARKER = MOD_DATA_DIR + "/.booting";
+    static final String KEYSTORE_OK_STAMP = MOD_DATA_DIR + "/keystore_ok.stamp";
 
     static final String MOD_ID = "thermalhunter_hide";
     static final String MOD_DIR = KsuModules.MODULES_DIR + "/" + MOD_ID;
@@ -198,6 +204,10 @@ final class RootHide {
                 return fixTrickySync();
             case "HIDE_FIX_TRICKY_ENABLE":
                 return act.setKsuEnabled("tricky_store", true);
+            case "HIDE_FIX_TRICKY_CLEAN":
+                return fixTrickyClean();
+            case "HIDE_FIX_KEYSTORE_RECOVER":
+                return fixKeystoreRecover();
             case "HIDE_FIX_KSU_FEATURE":
                 return fixKsuFeature(arg1, arg2);
             case "HIDE_ADD_RECOMMENDED_TARGETS":
@@ -251,6 +261,7 @@ final class RootHide {
         boolean trickyEnabled = trickyInstalled
                 && !Sys.exists(TRICKY_MOD_DIR + "/disable")
                 && !Sys.exists(TRICKY_MOD_DIR + "/remove");
+        ProcSnapshot procSnap = scanProcSnapshot();
 
         JSONArray checks = new JSONArray();
         checks.put(checkSelinuxCompat(initMountinfo, selfMountinfo, ksuFeatures));
@@ -263,7 +274,8 @@ final class RootHide {
         checks.put(checkDebugSettings(debugHide, hookActive, targets));
         checks.put(checkAppListExposure(sdkInt, hmaActive, appListHide, hookActive,
                 targets, hiddenPkgs, detectedSensitive, recommendedTargets));
-        checks.put(checkTrickyStore(trickyInstalled, trickyEnabled, targets, installedPkgs));
+        checks.put(checkTrickyStore(trickyInstalled, trickyEnabled, targets, installedPkgs, procSnap.trickyEval));
+        checks.put(checkKeystoreHealth(sdkInt, procSnap));
         checks.put(checkVpnStatus(targets));
 
         int okCount = 0, warnCount = 0, badCount = 0;
@@ -581,11 +593,50 @@ final class RootHide {
                 T.k("r_diag_applist_ok_builtin", hiddenPkgs.size(), targets.size()), "", "", false);
     }
 
+    static JSONObject buildTrickyRunawayCheck(RootHidePolicy.TrickyProcEval eval) throws JSONException {
+        int subProcs = eval.supervisorCount + eval.daemonCount + eval.teesimCount + eval.injectCount;
+        return makeCheck("trickystore", "bad",
+                T.k("r_diag_tricky_title"),
+                T.k("r_diag_tricky_runaway",
+                        String.valueOf(eval.total),
+                        String.valueOf(eval.serviceCount),
+                        String.valueOf(subProcs)),
+                "HIDE_FIX_TRICKY_CLEAN", T.k("r_fix_tricky_clean"), false);
+    }
+
+    static JSONObject buildKeystoreHealthCheck(RootHidePolicy.KeystoreHealthEval eval) throws JSONException {
+        if ("na".equals(eval.state)) {
+            return makeCheck("keystore_health", "ok",
+                    T.k("r_diag_keystore_title"), T.k("r_diag_keystore_na"), "", "", false);
+        }
+        if ("locked".equals(eval.state)) {
+            return makeCheck("keystore_health", "bad",
+                    T.k("r_diag_keystore_title"),
+                    T.k("r_diag_keystore_locked", String.valueOf(eval.crashCount)),
+                    "HIDE_FIX_KEYSTORE_RECOVER", T.k("r_fix_keystore_recover"), false);
+        }
+        if ("restarted".equals(eval.state)) {
+            return makeCheck("keystore_health", "warn",
+                    T.k("r_diag_keystore_title"),
+                    T.k("r_diag_keystore_restarted", String.valueOf(eval.crashCount)),
+                    "HIDE_FIX_KEYSTORE_RECOVER", T.k("r_fix_keystore_recover"), false);
+        }
+        String detail = eval.crashCount > 0
+                ? T.k("r_diag_keystore_ok_recovered", String.valueOf(eval.crashCount))
+                : T.k("r_diag_keystore_ok");
+        return makeCheck("keystore_health", "ok",
+                T.k("r_diag_keystore_title"), detail, "", "", false);
+    }
+
     private static JSONObject checkTrickyStore(
             boolean trickyInstalled,
             boolean trickyEnabled,
             Set<String> targets,
-            Set<String> installedPkgs) throws JSONException {
+            Set<String> installedPkgs,
+            RootHidePolicy.TrickyProcEval trickyProcs) throws JSONException {
+        if (trickyProcs != null && trickyProcs.runaway) {
+            return buildTrickyRunawayCheck(trickyProcs);
+        }
         if (trickyInstalled && !trickyEnabled) {
             return makeCheck("trickystore", "bad",
                     T.k("r_diag_tricky_title"), T.k("r_diag_tricky_disabled"),
@@ -622,6 +673,39 @@ final class RootHide {
         }
         return makeCheck("trickystore", "ok",
                 T.k("r_diag_tricky_title"), T.k("r_diag_tricky_ok"), "", "", false);
+    }
+
+    private static JSONObject checkKeystoreHealth(int sdkInt, ProcSnapshot snap) throws JSONException {
+        int crashCount = 0;
+        String cc = Sys.prop("keystore.crash_count");
+        if (cc != null && !cc.trim().isEmpty()) {
+            try {
+                crashCount = Integer.parseInt(cc.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        String stamp = Sys.readTrim(KEYSTORE_OK_STAMP);
+        String logcat = (sdkInt >= 31 && snap.keystorePid > 0)
+                ? readKeystoreLogcat(snap.keystorePid)
+                : "";
+        RootHidePolicy.KeystoreHealthEval eval = RootHidePolicy.evaluateKeystoreHealth(
+                sdkInt,
+                snap.keystorePid,
+                snap.keystoreStartTicks,
+                snap.sysServerStartTicks,
+                crashCount,
+                logcat,
+                stamp);
+        if (eval.shouldPersistUnlockedStamp && snap.keystorePid > 0 && snap.keystoreStartTicks >= 0L) {
+            try {
+                String payload = snap.keystorePid + ":" + snap.keystoreStartTicks + "\n";
+                writeAtomic(new File(KEYSTORE_OK_STAMP),
+                        payload.getBytes(StandardCharsets.UTF_8),
+                        ROOT_UID, ROOT_UID, 0600, 0700);
+            } catch (Throwable ignored) {
+            }
+        }
+        return buildKeystoreHealthCheck(eval);
     }
 
     private static JSONObject checkVpnStatus(Set<String> targets) throws JSONException {
@@ -858,6 +942,204 @@ final class RootHide {
         if (cfg != null) targets.addAll(jsonArrayToSafeSet(cfg.optJSONArray("targets")));
         int added = syncTrickyImpl(targets, readInstalledPackages());
         return ok(T.k("r_hide_tricky_synced", added)).put("added", added);
+    }
+
+    private static JSONObject fixTrickyClean() throws Exception {
+        int killed = cleanupTrickyDaemons();
+        String msg = killed > 0
+                ? T.k("r_hide_tricky_cleaned", String.valueOf(killed))
+                : T.k("r_hide_tricky_clean_none");
+        return ok(msg).put("cleaned", killed).put("needsSoftReboot", false);
+    }
+
+    private static JSONObject fixKeystoreRecover() throws Exception {
+        ProcSnapshot snap = scanProcSnapshot();
+        int killed = snap.trickyEval.runaway ? cleanupTrickyDaemons() : 0;
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(450L);
+            } catch (InterruptedException ignored) {
+            }
+            // Best-effort strong-auth lockdown so the next unlock requires PIN/password/pattern
+            // (biometrics/face do not re-deliver LSKF to keystore2).
+            Sys.exec("cmd", "lock_settings", "require-strong-auth",
+                    "--user", "0", "STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN");
+            try {
+                Thread.sleep(150L);
+            } catch (InterruptedException ignored) {
+            }
+            Object[] r = Sys.exec("input", "keyevent", "223");
+            if ((int) r[0] != 0) {
+                Sys.exec("input", "keyevent", "26");
+            }
+        }, "th-ks-recover");
+        t.start();
+
+        String msg = killed > 0
+                ? T.k("r_hide_keystore_recover_msg", String.valueOf(killed))
+                : T.k("r_hide_keystore_recover_lock_only");
+        return ok(msg).put("cleaned", killed).put("needsSoftReboot", false);
+    }
+
+    /**
+     * Safely terminates stacked/runaway TrickyStore / AlwaysStrong / TEESimulator daemons in two passes
+     * (watchdogs first, then supervisors/daemons/injectors, plus a short straggler sweep) without touching
+     * Zygisk companion, keystore2, zygote, system_server, or KernelSU.
+     */
+    static int cleanupTrickyDaemons() {
+        int selfPid = Os.getpid();
+        Set<Integer> killed = new LinkedHashSet<>();
+        killTrickyPass(selfPid, killed, true);
+        killTrickyPass(selfPid, killed, false);
+        if (!killed.isEmpty()) {
+            try {
+                Thread.sleep(150L);
+            } catch (InterruptedException ignored) {
+            }
+            killTrickyPass(selfPid, killed, true);
+            killTrickyPass(selfPid, killed, false);
+        }
+        return killed.size();
+    }
+
+    private static void killTrickyPass(int selfPid, Set<Integer> killed, boolean servicesOnly) {
+        ProcSnapshot snap = scanProcSnapshot();
+        for (Map.Entry<Integer, String> e : snap.trickyPidKinds.entrySet()) {
+            int pid = e.getKey();
+            if (pid <= 1 || pid == selfPid) continue;
+            boolean isSvc = "service".equals(e.getValue());
+            if (servicesOnly != isSvc) continue;
+            try {
+                Os.kill(pid, 9);
+                killed.add(pid);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static final class ProcSnapshot {
+        final Map<Integer, String> trickyPidKinds;
+        final RootHidePolicy.TrickyProcEval trickyEval;
+        final int keystorePid;
+        final long keystoreStartTicks;
+        final long sysServerStartTicks;
+
+        ProcSnapshot(
+                Map<Integer, String> trickyPidKinds,
+                RootHidePolicy.TrickyProcEval trickyEval,
+                int keystorePid,
+                long keystoreStartTicks,
+                long sysServerStartTicks) {
+            this.trickyPidKinds = trickyPidKinds;
+            this.trickyEval = trickyEval;
+            this.keystorePid = keystorePid;
+            this.keystoreStartTicks = keystoreStartTicks;
+            this.sysServerStartTicks = sysServerStartTicks;
+        }
+    }
+
+    private static ProcSnapshot scanProcSnapshot() {
+        Map<Integer, String> trickyPids = new LinkedHashMap<>();
+        List<String> trickyCmds = new ArrayList<>();
+        int keystorePid = -1;
+        long keystoreStartTicks = -1L;
+        long sysServerStartTicks = -1L;
+        int selfPid = Os.getpid();
+
+        File proc = new File("/proc");
+        String[] names = proc.list();
+        if (names != null) {
+            for (String name : names) {
+                int pid = parsePositivePid(name);
+                if (pid <= 1 || pid == selfPid) continue;
+                String cmd = readProcCmdline(pid);
+                if (cmd == null || cmd.isEmpty()) continue;
+
+                String kind = RootHidePolicy.classifyTrickyProc(cmd);
+                if (kind != null) {
+                    trickyPids.put(pid, kind);
+                    trickyCmds.add(cmd);
+                    continue;
+                }
+                String firstTok = firstToken(cmd);
+                if ("/system/bin/keystore2".equals(firstTok) || "keystore2".equals(firstTok)) {
+                    keystorePid = pid;
+                    keystoreStartTicks = RootHidePolicy.parseProcStatStartTicks(
+                            Sys.readTrim("/proc/" + pid + "/stat"));
+                } else if ("system_server".equals(firstTok)) {
+                    sysServerStartTicks = RootHidePolicy.parseProcStatStartTicks(
+                            Sys.readTrim("/proc/" + pid + "/stat"));
+                }
+            }
+        }
+        return new ProcSnapshot(
+                trickyPids,
+                RootHidePolicy.evaluateTrickyProcs(trickyCmds),
+                keystorePid,
+                keystoreStartTicks,
+                sysServerStartTicks);
+    }
+
+    private static int parsePositivePid(String s) {
+        if (s == null || s.isEmpty()) return -1;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return -1;
+        }
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static String readProcCmdline(int pid) {
+        String raw = Sys.read("/proc/" + pid + "/cmdline");
+        if (raw == null || raw.isEmpty()) return null;
+        return raw.replace('\0', ' ').trim();
+    }
+
+    private static String firstToken(String s) {
+        int sp = s.indexOf(' ');
+        return sp > 0 ? s.substring(0, sp) : s;
+    }
+
+    private static String readKeystoreLogcat(int keystorePid) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder(
+                    "logcat", "-d", "-v", "brief",
+                    "--pid=" + keystorePid,
+                    "-s", "keystore2:I")
+                    .redirectErrorStream(true)
+                    .start();
+            p.getOutputStream().close();
+            Deque<String> kept = new ArrayDeque<>(256);
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8), 8192)) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (line.contains("LOCKED")
+                            || line.contains("super decryption key")
+                            || line.contains("Device is locked")
+                            || line.contains("unlock_user(")
+                            || line.contains("on_device_unlocked(")) {
+                        if (kept.size() >= 256) kept.removeFirst();
+                        kept.addLast(line);
+                    }
+                }
+            }
+            p.waitFor(5, TimeUnit.SECONDS);
+            StringBuilder sb = new StringBuilder();
+            for (String line : kept) {
+                sb.append(line).append('\n');
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (p != null) p.destroy();
+        }
     }
 
     private static int syncTrickyImpl(Set<String> targets, Set<String> installedPkgs) throws IOException {

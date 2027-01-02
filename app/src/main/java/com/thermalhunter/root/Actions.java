@@ -175,6 +175,11 @@ final class Actions {
     }
 
     JSONObject softReboot() throws Exception {
+        // Prevent stacked TrickyStore / AlwaysStrong watchdogs across repeated soft reboots.
+        try {
+            RootHide.cleanupTrickyDaemons();
+        } catch (Throwable ignored) {
+        }
         if (Sys.exists("/data/adb/ksud")) {
             Object[] r = Sys.exec("/data/adb/ksud", "soft-reboot");
             if ((int) r[0] == 0) return ok(T.k("r_soft_rebooting"));
