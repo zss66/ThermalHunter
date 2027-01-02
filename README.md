@@ -18,11 +18,11 @@
 | 悬浮窗 | 在任意界面上方实时显示温度、功耗和发热最高的 5 个进程 / 应用；可拖动，轻点展开 / 收起；通知栏常驻并可一键关闭，熄屏自动暂停采样 |
 | 模块自动归因 | （root）用系统自带的 simpleperf 每 30 秒低频采样一次注入了模块且在占用 CPU 的进程（system_server、被作用的应用），解析模块 APK 的 dex 类名，按调用栈算出每个 LSPosed 模块实际消耗的 CPU，并据此判定异常；只在打开本应用界面时运行（只开悬浮窗时不运行），可在设置中关闭 |
 | VPN 隐身 | 在 `system_server` 层对所选应用隐藏 VPN / 代理及 `LinkProperties` 网卡/路由痕迹（抹除 `NetworkCapabilities` 的 VPN 标志，隐藏默认代理、`HttpProxy` 与 `tun` 等接口/路由）。**只需在 App 中勾选一次即可生效，无需将金融/银行应用加入 LSPosed 作用域** |
-| Root 隐身与体检 | （root）非注入式安全仪表盘（评分环 + 2×2 状态卡片）与诊断中心：在 `system_server` 内置敏感应用列表隐藏（Android 11+，按 LSPosed 真实启用状态自动避让 HMA-OSS）、**无障碍服务隐身**（在 `AccessibilityManagerService` 与 `SettingsProvider` 过滤 `hiddenPkgs` 中的无障碍服务如 GKD，同时保留非隐藏无障碍服务）、**ADB / 开发者选项隐身**（`adb_enabled` / `adb_wifi_enabled` / `development_settings_enabled`）；自动发现未受保护的金融与 RASP 应用（覆盖 Talsec freeRASP、DexProtector、VNPay RASP、Bangcle Risk、Promon、V-Key 等）并一键纳管同步至 VPN 隐身与 TrickyStore；执行 9 项实时体检并支持一键修复（清理历史兼容修复挂载与残留、清理泄露的 LSPosed 作用域、在线 `resetprop -n`、开启 KSU `kernel_umount`/`selinux_hide`、检测 TrickyStore keybox 证书过期并同步 `target.txt` 等） |
+| Root 隐身与体检 | （root）非注入式安全仪表盘（评分环 + 2×2 状态卡片）与诊断中心：在 `system_server` 内置敏感应用列表隐藏（Android 11+，按 LSPosed 真实启用状态自动避让 HMA-OSS）、**无障碍服务隐身**（在 `AccessibilityManagerService` 与 `SettingsProvider` 过滤 `hiddenPkgs` 中的无障碍服务如 GKD，同时保留非隐藏无障碍服务）、**ADB / 开发者选项隐身**（`adb_enabled` / `adb_wifi_enabled` / `development_settings_enabled`）；自动发现未受保护的金融与 RASP 应用（覆盖 Talsec freeRASP、DexProtector、VNPay RASP、Bangcle Risk、Promon、V-Key 等）并一键纳管同步至 VPN 隐身与 TrickyStore；执行 10 项实时体检并支持免冷重启一键修复（清理历史兼容修复挂载与残留、清理泄露的 LSPosed 作用域、在线 `resetprop -n`、开启 KSU `kernel_umount`/`selinux_hide`、检测 TrickyStore keybox 证书过期与失控守护进程堆叠并一键清理、检测 `keystore2` 崩溃导致的指纹/银行密钥库锁定并一键锁屏验密恢复等） |
 | 配套 KSU 模块 | 内置纯 POSIX Shell、无注入的伴随模块 `thermalhunter_hide`（随 APK `assets/thermalhunter_hide.zip` 打包，支持 App 内 1 键安装并在线应用，CI 同时独立发布 `ThermalHunter-Hide-<version>.zip`）。提供安全 `resetprop -n`、开机自动清理历史兼容修复残留（`/data/local/tmp/thermalhunter_compat_enforce`）、非冲突 `ksu_susfs` 路径隐藏、TrickyStore 目标同步及开机卡死熔断保护 |
 | 截图限制解除 | 在 `system_server` 层（`WindowState.isSecureLocked`）按名单解除所选应用的 `FLAG_SECURE` 截屏/录屏限制，无需向目标应用注入模块，其他应用安全标志不受影响 |
 | 应用限制 | 对非保护名单内的第三方应用按应用限制后台活动（Android 后台策略），root 模式下支持不占用当前 VPN 的 IPv4 / IPv6 防火墙禁网 |
-| 热重启 | 在设置与「Root 隐身与体检」底部提供热重启（优先 KernelSU 原生 `ksud soft-reboot`，回退 `setprop ctl.restart zygote`），数秒内重载 Zygote 与系统框架，使 LSPosed 作用域清理与 `system_server` 模块更新无需冷重启即可生效 |
+| 热重启 | 在设置与「Root 隐身与体检」底部提供热重启（执行前自动清理旧的 TrickyStore/AlwaysStrong 守护进程防止多次热重启堆叠，再优先调用 KernelSU 原生 `ksud soft-reboot`，回退 `setprop ctl.restart zygote`），数秒内重载 Zygote 与系统框架，使 LSPosed 作用域清理与 `system_server` 模块更新无需冷重启即可生效 |
 | 刷新率 | （root/shell）读取屏幕支持的刷新率，一键锁定全局 min/peak，高刷对所有应用统一生效，不再被系统按应用限频 |
 
 ## 界面语言
@@ -52,7 +52,7 @@ Shizuku 模式用法：安装 [Shizuku](https://shizuku.rikka.app/)，在开发�
 App 界面 (MainActivity / RootHideUi / AppPicker)  ──stdin/stdout 行协议──▶  常驻进程（su 或 Shizuku + app_process 运行本 APK 内的 RootMain）
    │                                                                          ├─ Scanner：/proc、温度、电池、cpufreq、GED、唤醒源
    │                                                                          ├─ KsuModules / LspModules：模块扫描、作用域读取与泄露清理
-   │                                                                          ├─ RootHide：9 项实时体检、金融/RASP 自动发现、1 键修复与 KSU 模块安装
+   │                                                                          ├─ RootHide：10 项实时体检、金融/RASP 自动发现、Keystore/TrickyStore 免重启恢复与 KSU 模块安装
    │                                                                          └─ Actions / AppLimits：kill / force-stop / disable / 后台与联网限制 / 热重启
    ▼
 LSPosed（libxposed API 102 原生模块，作用域仅限：android 系统框架 + com.thermalhunter）── HookCore hook system_server
@@ -84,7 +84,7 @@ sh ksu-module/test_module.sh                           # 运行伴随 KSU 模块
 
 1. 安装 APK，在 KernelSU 管理器中**给「热源猎手」授予超级用户权限**。
 2. 在 LSPosed 管理器中启用本模块，作用域**仅勾选「系统框架」和「热源猎手」**（切勿将银行、支付等受保护应用加入 LSPosed 作用域），然后重启（或使用 App 内「热重启」）。
-3. 打开 App，在「工具」页进入**「Root 隐身与体检」**可安装配套 KSU 模块 `thermalhunter_hide`、执行 9 项体检与一键修复、一键纳管未受保护的金融/RASP 应用（并自动同步至 VPN 隐身与 TrickyStore）、配置敏感包隐藏；热源/耗电列表中红色项为异常，点击可查看详情并操作。
+3. 打开 App，在「工具」页进入**「Root 隐身与体检」**可安装配套 KSU 模块 `thermalhunter_hide`、执行 10 项体检与一键修复（含失控 TrickyStore 进程清理与指纹/银行 Keystore 免重启恢复）、一键纳管未受保护的金融/RASP 应用（并自动同步至 VPN 隐身与 TrickyStore）、配置敏感包隐藏；热源/耗电列表中红色项为异常，点击可查看详情并操作。
 
 ## 判定规则（`core/Analyzer.java`）
 

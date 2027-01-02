@@ -598,6 +598,22 @@
     <string name="r_hide_tricky_missing">/data/adb/tricky_store ディレクトリが見つかりません</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt を同期しました（+%1$s 件）</string>
     <string name="r_hide_recommended_added">%1$s 個のアプリを保護リストに追加しました（対象アプリ再起動で反映）</string>
+    <string name="hide_ks_recover_title">再起動なしで Keystore を復旧</string>
+    <string name="hide_ks_recover_msg">暴走した TrickyStore/TEESimulator プロセスを終了し、画面をロックして PIN／パスワード／パターンでの解除を 1 回求めます（再起動せず Root は維持されます）。解除後に指紋・銀行キーが復旧します。</string>
+    <string name="hide_ks_recover_confirm">修復してロック</string>
+    <string name="r_diag_tricky_runaway">TrickyStore/TEESimulator の重複暴走プロセスを %1$s 件検出（service.sh=%2$s、supervisor/daemon=%3$s）— 発熱や keystore2 クラッシュの原因になります</string>
+    <string name="r_fix_tricky_clean">暴走プロセスを終了</string>
+    <string name="r_hide_tricky_cleaned">暴走した TrickyStore/TEESimulator プロセス %1$s 件を終了しました（再起動不要）</string>
+    <string name="r_hide_tricky_clean_none">暴走した TrickyStore/TEESimulator プロセスはありません</string>
+    <string name="r_diag_keystore_title">Keystore と生体認証キー</string>
+    <string name="r_diag_keystore_locked">Keystore2 のスーパーキーがロック中です（クラッシュ %1$s 回）。PIN／パスワードで 1 回解除するまで指紋・銀行キーが失敗します</string>
+    <string name="r_diag_keystore_restarted">Keystore2 が稼働中に再起動しました（クラッシュ %1$s 回）。指紋が使えない場合は画面ロック後に PIN／パスワードで 1 回解除してください</string>
+    <string name="r_diag_keystore_ok">Keystore2 は正常です（スーパーキー解除済み）</string>
+    <string name="r_diag_keystore_ok_recovered">Keystore2 のスーパーキーは復旧済みです（過去クラッシュ %1$s 回）</string>
+    <string name="r_diag_keystore_na">Android 11 以下では対象外です</string>
+    <string name="r_fix_keystore_recover">修復して PIN ロック</string>
+    <string name="r_hide_keystore_recover_msg">暴走プロセス %1$s 件を終了しました。画面をロックしますので PIN／パスワードで 1 回解除してください（再起動なし）</string>
+    <string name="r_hide_keystore_recover_lock_only">画面をロックします。Keystore 復旧のため PIN／パスワードで 1 回解除してください（再起動なし）</string>
     <string name="r_hide_unknown_cmd">不明な隠蔽コマンド：%1$s</string>
     <string name="r_soft_rebooting">フレームワークをホットリブート中…</string>
     <string name="soft_reboot">ホットリブート</string>

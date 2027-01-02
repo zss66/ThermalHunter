@@ -598,6 +598,22 @@
     <string name="r_hide_tricky_missing">未找到 /data/adb/tricky_store 目录</string>
     <string name="r_hide_tricky_synced">已同步 TrickyStore target.txt（新增 %1$s 条）</string>
     <string name="r_hide_recommended_added">已将 %1$s 个应用加入受保护名单（重启对应应用生效）</string>
+    <string name="hide_ks_recover_title">免重启恢复指纹密钥库</string>
+    <string name="hide_ks_recover_msg">将先清理失控的 TrickyStore/TEESimulator 进程，随后锁定屏幕并要求输入一次锁屏密码/PIN/图案（不会重启手机，Root 不会丢失）。解锁后指纹与银行加密密钥即可恢复。</string>
+    <string name="hide_ks_recover_confirm">修复并锁屏</string>
+    <string name="r_diag_tricky_runaway">检测到 %1$s 个堆叠失控的 TrickyStore/TEESimulator 进程（service.sh=%2$s，supervisor/daemon=%3$s），会导致发热耗电并打崩 keystore2</string>
+    <string name="r_fix_tricky_clean">清理失控进程</string>
+    <string name="r_hide_tricky_cleaned">已清理 %1$s 个失控的 TrickyStore/TEESimulator 进程（无需重启）</string>
+    <string name="r_hide_tricky_clean_none">未检测到失控的 TrickyStore/TEESimulator 进程</string>
+    <string name="r_diag_keystore_title">Keystore 与指纹密钥库</string>
+    <string name="r_diag_keystore_locked">Keystore2 超级密钥处于锁定状态（已崩溃 %1$s 次），指纹与银行密钥会失效，需用锁屏密码/PIN 解锁一次</string>
+    <string name="r_diag_keystore_restarted">检测到 Keystore2 在系统运行中途曾重启（已崩溃 %1$s 次）；若指纹异常，请锁屏后用密码/PIN 解锁一次</string>
+    <string name="r_diag_keystore_ok">Keystore2 运行正常（密钥已就绪）</string>
+    <string name="r_diag_keystore_ok_recovered">Keystore2 密钥已解锁恢复（此前崩溃 %1$s 次）</string>
+    <string name="r_diag_keystore_na">Android 11 及以下无需检查 Keystore2</string>
+    <string name="r_fix_keystore_recover">修复并锁屏验密</string>
+    <string name="r_hide_keystore_recover_msg">已清理 %1$s 个失控进程，即将锁屏，请用锁屏密码/PIN 解锁一次（不会重启）</string>
+    <string name="r_hide_keystore_recover_lock_only">即将锁屏，请用锁屏密码/PIN 解锁一次以恢复 Keystore 密钥（不会重启）</string>
     <string name="r_hide_unknown_cmd">未知的 Root 隐身命令：%1$s</string>
     <string name="r_soft_rebooting">正在热重启系统框架…</string>
     <string name="soft_reboot">热重启</string>

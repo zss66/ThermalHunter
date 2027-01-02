@@ -197,6 +197,13 @@ final class RootHideUi {
         refreshDiag(sid);
     }
 
+    /** Refreshes diagnostics when the dashboard is open (e.g. after returning from PIN lockscreen unlock). */
+    void refreshIfOpen() {
+        if (!screenOpen || busy || dialog == null || !dialog.isShowing()) return;
+        busy = true;
+        refreshDiag(sessionId);
+    }
+
     /** Invalidates pending callbacks and safely dismisses any open screen on Activity destroy. */
     void close() {
         main.removeCallbacks(hideDialogSnack);
@@ -756,6 +763,22 @@ final class RootHideUi {
                 }
                 handleActionResult(r, false, sid);
             });
+            return;
+        }
+        if ("HIDE_FIX_KEYSTORE_RECOVER".equals(fixAction)) {
+            activity.confirm(
+                    L.s(R.string.hide_ks_recover_title),
+                    L.s(R.string.hide_ks_recover_msg),
+                    L.s(R.string.hide_ks_recover_confirm),
+                    () -> {
+                        if (busy || isStale(sid)) return;
+                        busy = true;
+                        showNotice(L.s(R.string.hide_working), true);
+                        mon.call("HIDE_FIX_KEYSTORE_RECOVER", r -> {
+                            if (isStale(sid)) return;
+                            handleActionResult(r, false, sid);
+                        });
+                    });
             return;
         }
         String cmd = fixAction;

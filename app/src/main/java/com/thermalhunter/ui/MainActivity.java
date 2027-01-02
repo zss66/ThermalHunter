@@ -167,6 +167,7 @@ public class MainActivity extends Activity implements Monitor.Listener {
         FloatService.stateListener = this::updateFloatBtn;
         updateFloatBtn();
         mon.addListener(this);
+        if (rootHideUi != null) rootHideUi.refreshIfOpen();
         if (pendingFloat) {
             pendingFloat = false;
             if (Settings.canDrawOverlays(this)) startFloat();

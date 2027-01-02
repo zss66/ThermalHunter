@@ -598,6 +598,22 @@
     <string name="r_hide_tricky_missing">Verzeichnis /data/adb/tricky_store nicht gefunden</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt synchronisiert (+%1$s)</string>
     <string name="r_hide_recommended_added">%1$s Apps zur Schutzliste hinzugefügt (Apps neu starten)</string>
+    <string name="hide_ks_recover_title">Keystore ohne Neustart wiederherstellen</string>
+    <string name="hide_ks_recover_msg">ThermalHunter beendet zunächst amoklaufende TrickyStore/TEESimulator-Prozesse, sperrt dann den Bildschirm und fordert einmalig PIN/Passwort/Muster an (kein Neustart, Root bleibt erhalten). Danach funktionieren Fingerabdruck- und Banking-Schlüssel wieder.</string>
+    <string name="hide_ks_recover_confirm">Beheben &amp; sperren</string>
+    <string name="r_diag_tricky_runaway">%1$s gestapelte TrickyStore/TEESimulator-Daemons erkannt (service.sh=%2$s, supervisor/daemon=%3$s) — belasten die CPU und bringen keystore2 zum Absturz</string>
+    <string name="r_fix_tricky_clean">Daemons bereinigen</string>
+    <string name="r_hide_tricky_cleaned">%1$s amoklaufende TrickyStore/TEESimulator-Prozesse beendet (kein Neustart nötig)</string>
+    <string name="r_hide_tricky_clean_none">Keine amoklaufenden TrickyStore/TEESimulator-Prozesse gefunden</string>
+    <string name="r_diag_keystore_title">Keystore &amp; Biometrie</string>
+    <string name="r_diag_keystore_locked">Keystore2-SuperKey ist gesperrt (Abstürze=%1$s); Fingerabdruck-/Banking-Schlüssel schlagen fehl, bis einmal per PIN/Passwort entsperrt wird</string>
+    <string name="r_diag_keystore_restarted">Keystore2 wurde im laufenden Betrieb neu gestartet (Abstürze=%1$s); falls Fingerabdruck fehlschlägt, sperren und einmal per PIN/Passwort entsperren</string>
+    <string name="r_diag_keystore_ok">Keystore2 läuft normal (SuperKey entsperrt)</string>
+    <string name="r_diag_keystore_ok_recovered">Keystore2-SuperKey wiederhergestellt (vorherige Abstürze=%1$s)</string>
+    <string name="r_diag_keystore_na">Unter Android 11 oder älter nicht zutreffend</string>
+    <string name="r_fix_keystore_recover">Beheben &amp; per PIN sperren</string>
+    <string name="r_hide_keystore_recover_msg">%1$s Daemon(s) bereinigt; Bildschirm wird gesperrt — einmal per PIN/Passwort entsperren (kein Neustart)</string>
+    <string name="r_hide_keystore_recover_lock_only">Bildschirm wird gesperrt — einmal per PIN/Passwort entsperren, um Keystore-SuperKey neu zu laden (kein Neustart)</string>
     <string name="r_hide_unknown_cmd">Unbekannter Tarn-Befehl: %1$s</string>
     <string name="r_soft_rebooting">System-Framework wird neu gestartet…</string>
     <string name="soft_reboot">Hot-Reboot</string>

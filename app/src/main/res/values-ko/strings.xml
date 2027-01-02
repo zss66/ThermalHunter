@@ -598,6 +598,22 @@
     <string name="r_hide_tricky_missing">/data/adb/tricky_store 디렉터리를 찾을 수 없습니다</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt 동기화 완료 (+%1$s개)</string>
     <string name="r_hide_recommended_added">%1$s개 앱을 보호 목록에 추가했습니다 (해당 앱 재시작 시 적용)</string>
+    <string name="hide_ks_recover_title">재부팅 없이 Keystore 복구</string>
+    <string name="hide_ks_recover_msg">폭주한 TrickyStore/TEESimulator 프로세스를 정리한 뒤 화면을 잠그고 PIN/비밀번호/패턴으로 한 번 잠금 해제하도록 요청합니다(재부팅하지 않으며 Root 유지). 해제 후 지문 및 은행 키가 복구됩니다.</string>
+    <string name="hide_ks_recover_confirm">복구 및 잠금</string>
+    <string name="r_diag_tricky_runaway">중복 폭주 중인 TrickyStore/TEESimulator 데몬 %1$s개 감지 (service.sh=%2$s, supervisor/daemon=%3$s) — 발열 및 keystore2 충돌 원인</string>
+    <string name="r_fix_tricky_clean">폭주 프로세스 정리</string>
+    <string name="r_hide_tricky_cleaned">폭주한 TrickyStore/TEESimulator 프로세스 %1$s개를 종료했습니다 (재부팅 불필요)</string>
+    <string name="r_hide_tricky_clean_none">폭주 중인 TrickyStore/TEESimulator 프로세스가 없습니다</string>
+    <string name="r_diag_keystore_title">Keystore 및 생체인증 키</string>
+    <string name="r_diag_keystore_locked">Keystore2 슈퍼키가 잠겨 있습니다 (충돌 %1$s회). PIN/비밀번호로 한 번 해제할 때까지 지문·은행 키가 실패합니다</string>
+    <string name="r_diag_keystore_restarted">Keystore2가 실행 중 재시작되었습니다 (충돌 %1$s회). 지문 인식이 안 되면 잠금 후 PIN/비밀번호로 한 번 해제하세요</string>
+    <string name="r_diag_keystore_ok">Keystore2 정상 작동 중 (슈퍼키 해제됨)</string>
+    <string name="r_diag_keystore_ok_recovered">Keystore2 슈퍼키 복구 완료 (이전 충돌 %1$s회)</string>
+    <string name="r_diag_keystore_na">Android 11 이하에서는 해당 없음</string>
+    <string name="r_fix_keystore_recover">복구 및 PIN 잠금</string>
+    <string name="r_hide_keystore_recover_msg">폭주 프로세스 %1$s개 정리 완료. 화면을 잠급니다 — PIN/비밀번호로 한 번 해제하세요 (재부팅 없음)</string>
+    <string name="r_hide_keystore_recover_lock_only">화면을 잠급니다 — Keystore 슈퍼키 복구를 위해 PIN/비밀번호로 한 번 해제하세요 (재부팅 없음)</string>
     <string name="r_hide_unknown_cmd">알 수 없는 숨김 명령: %1$s</string>
     <string name="r_soft_rebooting">시스템 프레임워크 핫 리부트 중…</string>
     <string name="soft_reboot">핫 리부트</string>

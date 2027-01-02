@@ -598,6 +598,22 @@
     <string name="r_hide_tricky_missing">Dossier /data/adb/tricky_store introuvable</string>
     <string name="r_hide_tricky_synced">TrickyStore target.txt synchronisé (+%1$s)</string>
     <string name="r_hide_recommended_added">%1$s apps ajoutées à la liste protégée (redémarrez-les)</string>
+    <string name="hide_ks_recover_title">Restaurer Keystore sans redémarrer</string>
+    <string name="hide_ks_recover_msg">ThermalHunter va arrêter les démons TrickyStore/TEESimulator emballés, puis verrouiller l\'écran en demandant un déverrouillage par code PIN/mot de passe/schéma (sans redémarrage, le root reste actif). Les clés biométriques et bancaires seront restaurées aussitôt.</string>
+    <string name="hide_ks_recover_confirm">Réparer et verrouiller</string>
+    <string name="r_diag_tricky_runaway">%1$s démons TrickyStore/TEESimulator empilés détectés (service.sh=%2$s, supervisor/daemon=%3$s) — consomment le CPU et font planter keystore2</string>
+    <string name="r_fix_tricky_clean">Nettoyer les démons</string>
+    <string name="r_hide_tricky_cleaned">%1$s processus TrickyStore/TEESimulator emballés arrêtés (aucun redémarrage requis)</string>
+    <string name="r_hide_tricky_clean_none">Aucun processus TrickyStore/TEESimulator emballé détecté</string>
+    <string name="r_diag_keystore_title">Keystore et biométrie</string>
+    <string name="r_diag_keystore_locked">La SuperKey Keystore2 est verrouillée (plantages=%1$s) ; les clés biométriques/bancaires échouent jusqu\'à un déverrouillage par PIN/mot de passe</string>
+    <string name="r_diag_keystore_restarted">Keystore2 a redémarré en cours de session (plantages=%1$s) ; si l\'empreinte échoue, verrouillez puis déverrouillez une fois par PIN/mot de passe</string>
+    <string name="r_diag_keystore_ok">Keystore2 fonctionne normalement (SuperKey déverrouillée)</string>
+    <string name="r_diag_keystore_ok_recovered">SuperKey Keystore2 restaurée (plantages précédents=%1$s)</string>
+    <string name="r_diag_keystore_na">Non applicable sur Android 11 ou inférieur</string>
+    <string name="r_fix_keystore_recover">Réparer et verrouiller (PIN)</string>
+    <string name="r_hide_keystore_recover_msg">%1$s démon(s) nettoyé(s) ; verrouillage de l\'écran — déverrouillez une fois par PIN/mot de passe (sans redémarrage)</string>
+    <string name="r_hide_keystore_recover_lock_only">Verrouillage de l\'écran — déverrouillez une fois par PIN/mot de passe pour recharger Keystore (sans redémarrage)</string>
     <string name="r_hide_unknown_cmd">Commande de masquage inconnue : %1$s</string>
     <string name="r_soft_rebooting">Redémarrage à chaud du framework…</string>
     <string name="soft_reboot">Redémarrer à chaud</string>
